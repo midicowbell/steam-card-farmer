@@ -25,19 +25,26 @@ export async function saveQrPng(qrChallengeUrl, file = qrPngFile) {
  *
  * @returns {Promise<{refreshToken:string, accountName:string, steamID:string}>}
  */
-export function qrLogin(log = console.log) {
+export function createLoginSession() {
+  const session = new LoginSession(EAuthTokenPlatformType.SteamClient);
+  // loginTimeout — свойство сессии, а не опция конструктора.
+  // По умолчанию там 30 секунд, этого мало, чтобы открыть картинку и отсканировать.
+  session.loginTimeout = 180_000;
+  return session;
+}
+
+function qrLoginAttempt(log) {
   return new Promise((resolve, reject) => {
-    const session = new LoginSession(EAuthTokenPlatformType.SteamClient, {
-      loginTimeout: 180_000,
-    });
+    const session = createLoginSession();
     const cleanupPng = () => rm(qrPngFile, { force: true }).catch(() => {});
 
     session.on('remoteInteraction', () => {
       log('QR отсканирован. Подтверди вход в мобильном приложении Steam…');
     });
-    session.on('timeout', async () => {
-      await cleanupPng();
-      reject(new Error('Время входа по QR вышло. Запусти программу ещё раз.'));
+    session.on('timeout', () => {
+      const err = new Error('Время входа по QR вышло.');
+      err.code = 'QR_TIMEOUT';
+      reject(err);
     });
     session.on('error', async (err) => {
       await cleanupPng();
@@ -70,4 +77,26 @@ export function qrLogin(log = console.log) {
       })
       .catch(reject);
   });
+}
+
+/**
+ * Вход по QR с автоповтором: если код истёк, сразу генерируем новый,
+ * чтобы не приходилось перезапускать контейнер.
+ */
+export async function qrLogin(log = console.log, maxAttempts = 5) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await qrLoginAttempt(log);
+    } catch (err) {
+      if (err.code !== 'QR_TIMEOUT' || attempt === maxAttempts) {
+        await rm(qrPngFile, { force: true }).catch(() => {});
+        throw err;
+      }
+      log(
+        `QR-код истёк, генерирую новый (попытка ${attempt + 1} из ${maxAttempts}). ` +
+          'Картинка data/qr-login.png обновится — переоткрой её.',
+      );
+    }
+  }
+  throw new Error('Не удалось войти по QR.');
 }

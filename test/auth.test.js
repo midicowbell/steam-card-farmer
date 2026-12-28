@@ -3,7 +3,12 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { saveQrPng } from '../src/auth.js';
+import { createLoginSession, saveQrPng } from '../src/auth.js';
+
+test('createLoginSession ставит loginTimeout 3 минуты, а не дефолтные 30 секунд', () => {
+  const session = createLoginSession();
+  assert.equal(session.loginTimeout, 180_000);
+});
 
 test('saveQrPng пишет настоящий PNG-файл', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'scf-qr-'));
