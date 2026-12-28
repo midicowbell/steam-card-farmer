@@ -1,5 +1,7 @@
 FROM node:22-alpine
 
+LABEL org.opencontainers.image.source="https://github.com/midicowbell/steam-card-farmer"
+
 WORKDIR /app
 ENV NODE_ENV=production
 

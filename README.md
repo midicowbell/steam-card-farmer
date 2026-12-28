@@ -9,29 +9,37 @@ Steam-клиент открывать не надо, игры устанавли
 ## Запуск через Docker (Node.js ставить не надо)
 
 Нужен только Docker Desktop. Готовый образ собирается в GitHub Actions
-при каждом пуше в `main`:
+при каждом пуше в `main` и публикуется в GHCR:
 
-1. Вкладка **Actions** репозитория → последний запуск **Docker image** →
-   внизу страницы артефакт `steam-card-farmer-image`, скачай и распакуй.
-2. Загрузи образ в Docker:
+1. Скачай образ:
 
    ```
-   docker load -i steam-card-farmer-image.tar
+   docker pull ghcr.io/midicowbell/steam-card-farmer:latest
    ```
 
-3. Запусти из папки, где будет лежать папка `data` с токеном входа
+   Запасной вариант, если GHCR недоступен: вкладка **Actions** репозитория →
+   последний запуск **Docker image** → артефакт `steam-card-farmer-image`,
+   распаковать и `docker load -i steam-card-farmer-image.tar`
+   (Chrome может ругаться на загрузку — это наш собственный образ,
+   в загрузках Chrome нажми «Сохранить» / Keep).
+
+2. Запусти из папки, где будет лежать папка `data` с токеном входа
    (PowerShell):
 
    ```
-   docker run -it --name steam-card-farmer -v ${PWD}/data:/app/data steam-card-farmer:latest
+   docker run -it --name steam-card-farmer -v ${PWD}/data:/app/data ghcr.io/midicowbell/steam-card-farmer:latest
    ```
+
+   Обновление до новой версии: `docker pull` ещё раз, затем
+   `docker rm -f steam-card-farmer` и снова команда запуска выше.
+   Токен в папке `data` при этом не теряется.
 
    Первый запуск покажет QR-код прямо в терминале. Если в консоли его
    не видно (бывает в PowerShell со старым шрифтом), открой картинку
    `data/qr-login.png` рядом с образом и сканируй её. Остановка — `Ctrl+C`.
    Следующие запуски: `docker start -ai steam-card-farmer`.
    Посмотреть очередь без фарма:
-   `docker run --rm -v ${PWD}/data:/app/data steam-card-farmer:latest node src/index.js --list`
+   `docker run --rm -v ${PWD}/data:/app/data ghcr.io/midicowbell/steam-card-farmer:latest node src/index.js --list`
 
 Либо собери образ сам из исходников: `docker compose up --build`
 (в `docker-compose.yml` уже настроены терминал и папка `data`).
