@@ -26,7 +26,9 @@ Steam-клиент открывать не надо, игры устанавли
    docker run -it --name steam-card-farmer -v ${PWD}/data:/app/data steam-card-farmer:latest
    ```
 
-   Первый запуск покажет QR-код прямо в терминале. Остановка — `Ctrl+C`.
+   Первый запуск покажет QR-код прямо в терминале. Если в консоли его
+   не видно (бывает в PowerShell со старым шрифтом), открой картинку
+   `data/qr-login.png` рядом с образом и сканируй её. Остановка — `Ctrl+C`.
    Следующие запуски: `docker start -ai steam-card-farmer`.
    Посмотреть очередь без фарма:
    `docker run --rm -v ${PWD}/data:/app/data steam-card-farmer:latest node src/index.js --list`

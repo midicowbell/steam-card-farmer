@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const dataDir = path.join(projectRoot, 'data');
+export const dataDir = path.join(projectRoot, 'data');
 const sessionFile = path.join(dataDir, 'session.json');
 
 /**
