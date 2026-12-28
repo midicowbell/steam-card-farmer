@@ -29,12 +29,6 @@ jobs:
       - name: Smoke check
         run: docker run --rm steam-card-farmer:latest node src/index.js --help
 
-      - name: Publish image to GHCR
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag steam-card-farmer:latest ghcr.io/midicowbell/steam-card-farmer:latest
-          docker push ghcr.io/midicowbell/steam-card-farmer:latest
-
       - name: Save image to a file
         run: docker save -o steam-card-farmer-image.tar steam-card-farmer:latest
 
@@ -44,3 +38,11 @@ jobs:
           name: steam-card-farmer-image
           path: steam-card-farmer-image.tar
           retention-days: 30
+
+      # Публикация в GHCR не должна ронять сборку: артефакт выше уже готов.
+      - name: Publish image to GHCR
+        continue-on-error: true
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag steam-card-farmer:latest ghcr.io/midicowbell/steam-card-farmer:latest
+          docker push ghcr.io/midicowbell/steam-card-farmer:latest
