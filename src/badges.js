@@ -88,20 +88,31 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
   let previousHtml = null;
 
   for (let page = 1; page <= 100; page++) {
-    const url = `https://steamcommunity.com/my/badges/?l=english&p=${page}`;
-    const response = await fetchFn(url, {
-      headers: {
-        Cookie: cookieHeader,
-        'User-Agent': 'steam-card-farmer/0.1 (local prototype)',
-      },
-      redirect: 'manual',
-    });
-
-    if (response.status >= 300 && response.status < 400) {
-      throw new Error(
-        'Steam перенаправил запрос значков — веб-сессия недействительна. ' +
-          'Попробуй npm run logout и зайди по QR заново.',
-      );
+    let url = `https://steamcommunity.com/my/badges/?l=english&p=${page}`;
+    let response;
+    // /my/badges всегда редиректит на /profiles/<id>/badges — это норма,
+    // идём за редиректом. Мёртвая веб-сессия редиректит на /login.
+    for (let redirectCount = 0; ; redirectCount++) {
+      response = await fetchFn(url, {
+        headers: {
+          Cookie: cookieHeader,
+          'User-Agent': 'steam-card-farmer/0.1 (local prototype)',
+        },
+        redirect: 'manual',
+      });
+      if (response.status < 300 || response.status >= 400) break;
+      const location = response.headers?.get?.('location');
+      if (!location || redirectCount >= 5) {
+        throw new Error(`Страница значков ответила HTTP ${response.status} без адреса перехода`);
+      }
+      const next = new URL(location, url);
+      if (next.pathname.startsWith('/login')) {
+        throw new Error(
+          'Steam отправил на страницу входа — веб-сессия недействительна. ' +
+            'Удали data/session.json и зайди по QR заново.',
+        );
+      }
+      url = next.toString();
     }
     if (!response.ok) {
       throw new Error(`Страница значков ответила HTTP ${response.status}`);

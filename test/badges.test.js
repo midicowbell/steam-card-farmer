@@ -98,9 +98,50 @@ test('fetchBadgeQueue ходит по страницам и останавлив
 });
 
 test('fetchBadgeQueue ругается на редирект при мёртвой сессии', async () => {
-  const fetchFn = async () => ({ ok: false, status: 302, text: async () => '' });
+  const fetchFn = async () => ({
+    ok: false,
+    status: 302,
+    headers: { get: () => 'https://steamcommunity.com/login/home/?goto=my%2Fbadges' },
+    text: async () => '',
+  });
   await assert.rejects(
     () => fetchBadgeQueue(['steamLoginSecure=dead'], { fetchFn }),
     /веб-сессия недействительна/,
+  );
+});
+
+test('fetchBadgeQueue идёт за обычным редиректом /my/badges на профиль', async () => {
+  const responses = [
+    {
+      ok: false,
+      status: 302,
+      headers: {
+        get: () => 'https://steamcommunity.com/profiles/76561198000000000/badges/?l=english&p=1',
+      },
+      text: async () => '',
+    },
+    { ok: true, status: 200, headers: { get: () => null }, text: async () => pageHtml },
+    {
+      ok: false,
+      status: 302,
+      headers: {
+        get: () => 'https://steamcommunity.com/profiles/76561198000000000/badges/?l=english&p=2',
+      },
+      text: async () => '',
+    },
+    {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => '<div class="badges_sheet"></div>',
+    },
+  ];
+  let calls = 0;
+  const fetchFn = async () => responses[calls++];
+  const queue = await fetchBadgeQueue(['steamLoginSecure=abc'], { fetchFn });
+  assert.equal(calls, 4);
+  assert.deepEqual(
+    queue.map((game) => game.appid),
+    [570, 440],
   );
 });

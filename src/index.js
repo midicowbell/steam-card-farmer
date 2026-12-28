@@ -273,7 +273,7 @@ async function farm() {
       if (failures >= 3) {
         throw new Error(
           'Три раза подряд не удалось прочитать значки. ' +
-            'Попробуй npm run logout и зайди по QR заново.',
+            'Удали data/session.json и зайди по QR заново.',
         );
       }
       continue;
