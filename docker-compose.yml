@@ -1,0 +1,12 @@
+services:
+  farmer:
+    image: steam-card-farmer:latest
+    build: .
+    container_name: steam-card-farmer
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./data:/app/data
+    environment:
+      # AppID игр, которые пропускать, через запятую. Например: "570,730"
+      FARM_BLACKLIST: ""

@@ -1,0 +1,39 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Build image
+        run: docker build -t steam-card-farmer:latest .
+
+      - name: Smoke check
+        run: docker run --rm steam-card-farmer:latest node src/index.js --help
+
+      - name: Save image to a file
+        run: docker save -o steam-card-farmer-image.tar steam-card-farmer:latest
+
+      - name: Upload image file
+        uses: actions/upload-artifact@v4
+        with:
+          name: steam-card-farmer-image
+          path: steam-card-farmer-image.tar
+          retention-days: 30
