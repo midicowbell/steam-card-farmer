@@ -85,6 +85,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {} } = {}) {
   const cookieHeader = cookies.map((c) => c.split(';')[0]).join('; ');
   const all = [];
+  const seenAppids = new Set();
   let previousHtml = null;
 
   for (let page = 1; page <= 100; page++) {
@@ -112,6 +113,11 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
             'Удали data/session.json и зайди по QR заново.',
         );
       }
+      // Редирект Steam может потерять query (?l=english&p=N) — тогда каждая
+      // «страница» окажется первой. Возвращаем недостающие параметры.
+      for (const [key, value] of new URL(url).searchParams) {
+        if (!next.searchParams.has(key)) next.searchParams.set(key, value);
+      }
       url = next.toString();
     }
     if (!response.ok) {
@@ -124,6 +130,10 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
 
     const games = parseBadgesPage(html);
     if (games.length === 0) break;
+    // Страница без новых игр — пагинация зациклилась или страницы кончились.
+    const newGames = games.filter((game) => !seenAppids.has(game.appid));
+    if (newGames.length === 0) break;
+    for (const game of games) seenAppids.add(game.appid);
     all.push(...games);
     log(`Страница значков ${page}: найдено игр с карточками — ${games.length}`);
 

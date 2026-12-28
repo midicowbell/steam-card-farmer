@@ -145,3 +145,28 @@ test('fetchBadgeQueue идёт за обычным редиректом /my/badg
     [570, 440],
   );
 });
+
+test('fetchBadgeQueue сохраняет p при редиректе без query и не зацикливается на повторах', async () => {
+  const urls = [];
+  const fetchFn = async (url) => {
+    urls.push(url);
+    if (url.includes('/my/badges')) {
+      return {
+        ok: false,
+        status: 302,
+        headers: { get: () => 'https://steamcommunity.com/profiles/76561198000000000/badges/' },
+        text: async () => '',
+      };
+    }
+    // Steam отдаёт одну и ту же страницу на любой p — должны остановиться.
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => pageHtml };
+  };
+  const queue = await fetchBadgeQueue(['steamLoginSecure=abc'], { fetchFn });
+  assert.ok(urls[1].includes('p=1'), `редирект потерял p: ${urls[1]}`);
+  assert.ok(urls[3].includes('p=2'), `вторая страница без p=2: ${urls[3]}`);
+  assert.equal(urls.length, 4);
+  assert.deepEqual(
+    queue.map((game) => game.appid),
+    [570, 440],
+  );
+});
