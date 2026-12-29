@@ -33,13 +33,14 @@ export function createLoginSession() {
   return session;
 }
 
-function qrLoginAttempt(log) {
+function qrLoginAttempt(log, hooks = {}) {
   return new Promise((resolve, reject) => {
     const session = createLoginSession();
     const cleanupPng = () => rm(qrPngFile, { force: true }).catch(() => {});
 
     session.on('remoteInteraction', () => {
       log('QR отсканирован. Подтверди вход в мобильном приложении Steam…');
+      hooks.onScanned?.();
     });
     session.on('timeout', () => {
       const err = new Error('Время входа по QR вышло.');
@@ -62,6 +63,12 @@ function qrLoginAttempt(log) {
     session
       .startWithQR()
       .then(async ({ qrChallengeUrl }) => {
+        // Electron показывает QR прямо в окне через этот хук.
+        await hooks.onQr?.(qrChallengeUrl);
+        if (hooks.terminal === false) {
+          log('Жду подтверждения входа по QR (до 3 минут)…');
+          return;
+        }
         log('Отсканируй QR-код мобильным приложением Steam:');
         qrcodeTerminal.generate(qrChallengeUrl, { small: true });
         try {
@@ -83,18 +90,20 @@ function qrLoginAttempt(log) {
  * Вход по QR с автоповтором: если код истёк, сразу генерируем новый,
  * чтобы не приходилось перезапускать контейнер.
  */
-export async function qrLogin(log = console.log, maxAttempts = 5) {
+export async function qrLogin(log = console.log, maxAttempts = 5, hooks = {}) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await qrLoginAttempt(log);
+      return await qrLoginAttempt(log, hooks);
     } catch (err) {
       if (err.code !== 'QR_TIMEOUT' || attempt === maxAttempts) {
         await rm(qrPngFile, { force: true }).catch(() => {});
         throw err;
       }
       log(
-        `QR-код истёк, генерирую новый (попытка ${attempt + 1} из ${maxAttempts}). ` +
-          'Картинка data/qr-login.png обновится — переоткрой её.',
+        `QR-код истёк, генерирую новый (попытка ${attempt + 1} из ${maxAttempts}).` +
+          (hooks.terminal === false
+            ? ' Код в окне обновится сам.'
+            : ' Картинка data/qr-login.png обновится — переоткрой её.'),
       );
     }
   }

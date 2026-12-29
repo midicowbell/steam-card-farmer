@@ -3,3 +3,4 @@ data/
 *.log
 *.tar
 *.tar.gz
+dist/

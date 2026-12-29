@@ -4,3 +4,6 @@ data
 *.zip
 *.tar
 *.tar.gz
+dist
+electron
+assets
