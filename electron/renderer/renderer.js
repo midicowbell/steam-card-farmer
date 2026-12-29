@@ -315,7 +315,7 @@ function render() {
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
   requestAnimationFrame(() => {
-    window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height));
+    window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 28);
   });
 }
 

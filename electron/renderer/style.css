@@ -8,14 +8,14 @@
 @font-face{font-family:Inter;font-weight:700;font-style:normal;font-display:swap;src:url(fonts/inter-latin-700-normal.woff2) format('woff2')}
 *{box-sizing:border-box;user-select:none;-webkit-user-select:none}
 html,body{margin:0;background:transparent;color:#f5f5f7;font-family:Inter,-apple-system,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
-body{padding:0}
+body{padding:14px}
 .wrap{width:100%}
 /* Liquid glass: on Win11 the OS acrylic blur sits under this layer;
    here only the translucent tint, edge, inner highlight and static glow. */
-.glass{position:relative;border-radius:12px;min-height:100vh;overflow:hidden;
-  background:linear-gradient(160deg,rgba(56,56,66,.58),rgba(26,26,32,.66) 46%,rgba(18,18,23,.72));
+.glass{position:relative;border-radius:20px;overflow:hidden;
+  background:linear-gradient(160deg,rgba(52,52,62,.82),rgba(26,26,32,.88) 46%,rgba(18,18,23,.92));
   border:1px solid rgba(255,255,255,.14);
-  box-shadow:
+  box-shadow:0 18px 44px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.35),
     inset 0 1px 0 rgba(255,255,255,.22),inset 0 -1px 0 rgba(255,255,255,.05),
     inset 1px 0 0 rgba(255,255,255,.07),inset -1px 0 0 rgba(255,255,255,.07)}
 .glow{position:absolute;inset:0;pointer-events:none;

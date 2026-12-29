@@ -288,7 +288,7 @@ function setupAutoUpdate() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 600,
+    width: 628,
     height: 640,
     resizable: false,
     maximizable: false,
@@ -297,10 +297,9 @@ function createWindow() {
     // Raycast-style liquid glass: frameless transparent window; on Windows 11
     // the OS does the background blur (acrylic); on Win10/Linux CSS draws the glass.
     frame: false,
-    roundedCorners: true,
+    roundedCorners: false,
     transparent: true,
     backgroundColor: '#00000000',
-    ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
     hasShadow: false,
     title: 'Steam Card Farmer',
     icon: iconPath,
