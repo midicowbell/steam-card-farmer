@@ -1,6 +1,6 @@
 {
   "name": "steam-card-farmer",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Локальный фарм карточек Steam: Electron-приложение в стиле Raycast + CLI/Docker ядро. Вход по QR, очередь из значков, одна игра за раз.",
   "private": true,
   "main": "electron/main.js",
