@@ -25,6 +25,27 @@ function estimate(totalCards) {
   return `~${hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ч`;
 }
 
+const minutesWord = (n) => plural(n, ['минута', 'минуты', 'минут']);
+
+// Живой таймер текущей игры. Оценка следующей карточки: ~30 мин от
+// старта игры или от последнего дропа, что позже. Это оценка, не обещание.
+function timerText(now = Date.now()) {
+  if (!state?.currentGameSince) return 'Проверка выпадений каждые 5 минут';
+  const elapsedMs = Math.max(0, now - state.currentGameSince);
+  const totalMin = Math.floor(elapsedMs / 60_000);
+  const farmed = totalMin >= 60
+    ? `${Math.floor(totalMin / 60)} ч ${String(totalMin % 60).padStart(2, '0')} мин`
+    : totalMin >= 1
+      ? `${totalMin} мин`
+      : `${Math.floor(elapsedMs / 1000)} с`;
+  const base = Math.max(state.currentGameSince, state.lastDropAt ?? 0);
+  const leftMs = base + 30 * 60_000 - now;
+  const next = leftMs <= 0
+    ? 'следующая карточка скоро'
+    : `следующая карточка ~через ${Math.ceil(leftMs / 60_000)} ${minutesWord(Math.ceil(leftMs / 60_000))}`;
+  return `фармится ${farmed} · ${next}`;
+}
+
 const STATUS = {
   idle: ['Остановлен', 'off'],
   qr: ['Жду вход по QR', 'warn'],
@@ -72,11 +93,30 @@ function currentHtml(current, paused) {
         <span class="name">${esc(current.name)}</span>
         <span class="sub">${paused
           ? 'Пауза: аккаунт играет с другого устройства'
-          : 'Проверка выпадений каждые 5 минут'}</span>
+          : `<span id="farmTimer">${timerText()}</span>`}</span>
         <span class="dots">${'<i></i>'.repeat(Math.max(0, current.dropsRemaining ?? 0))}</span>
       </span>
       <button class="glassbtn danger" id="toggle">Стоп</button>
     </div>`;
+}
+
+function accountsHtml() {
+  const pills = (state.accounts ?? []).map((account) => {
+    const [, cls] = STATUS[account.status] ?? ['', 'off'];
+    const name = account.accountName ?? (account.pending ? 'Новый аккаунт' : account.id);
+    const game = account.currentGame && ['farming', 'paused'].includes(account.status)
+      ? ` · ${account.currentGame.name}` : '';
+    return `<span class="accpill ${account.id === state.selectedId ? 'sel' : ''}">
+      <button class="accmain" data-acc="${esc(account.id)}" title="${esc(name)}${esc(game)}">
+        <span class="dot ${cls}"></span><span class="accname">${esc(name)}</span>
+        ${game ? `<span class="accgame">${esc(game.slice(3))}</span>` : ''}
+      </button>
+      <button class="accx" data-remove="${esc(account.id)}" title="Удалить аккаунт" aria-label="Удалить аккаунт ${esc(name)}">×</button>
+    </span>`;
+  }).join('');
+  return `<div class="accounts">${pills}
+    <button class="accpill add" id="addAccount" title="Добавить аккаунт по QR">+ Добавить аккаунт</button>
+  </div>`;
 }
 
 function render() {
@@ -149,7 +189,8 @@ function render() {
     <div class="account">${state.accountName
       ? `${esc(state.accountName)} · невидимка`
       : 'локальное приложение · невидимка'}</div>
-    ${state.encryptionAvailable ? '' : `<div class="banner">Шифрование токена средствами Windows (safeStorage/DPAPI) недоступно на этой системе — токен будет сохранён без шифрования. Не передавай файлы приложения другим людям.</div>`}
+    ${accountsHtml()}
+    ${state.encryptionAvailable ? '' : `<div class="banner">Шифрование токенов средствами Windows (safeStorage/DPAPI) недоступно на этой системе — токены будут сохранены без шифрования. Не передавай файлы приложения другим людям.</div>`}
     <main>${body}</main>
     <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>
     <footer class="foot">
@@ -158,7 +199,7 @@ function render() {
       <span class="spacer"></span>
       <button class="action" id="logBtn">${logOpen ? 'Скрыть лог' : 'Лог'}<kbd>Ctrl</kbd><kbd>L</kbd></button>
       <button class="action ${state.autostart ? 'on' : ''}" id="autostartBtn" title="Запускать приложение вместе с Windows">Автозапуск<kbd>${state.autostart ? 'вкл' : 'выкл'}</kbd></button>
-      ${state.accountName || running ? '<button class="action" id="logout">Выйти</button>' : ''}
+      ${state.accountName || running ? '<button class="action" id="logout">Выйти из аккаунта</button>' : ''}
     </footer>
   </div>`;
 
@@ -169,16 +210,27 @@ function render() {
   document.getElementById('autostartBtn').addEventListener('click', async () => {
     await window.farmer.setAutostart(!state.autostart);
   });
-  document.getElementById('logout')?.addEventListener('click', async () => {
-    if (confirm('Выйти из аккаунта? Сохранённый токен будет удалён, для входа понадобится QR-код.')) {
-      await window.farmer.logout();
-    }
-  });
+  document.querySelectorAll('[data-acc]').forEach((el) =>
+    el.addEventListener('click', () => window.farmer.selectAccount(el.dataset.acc)));
+  document.querySelectorAll('[data-remove]').forEach((el) =>
+    el.addEventListener('click', () => confirmRemove(el.dataset.remove)));
+  document.getElementById('addAccount')?.addEventListener('click', () =>
+    window.farmer.addAccount());
+  document.getElementById('logout')?.addEventListener('click', () =>
+    confirmRemove(state.selectedId));
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
   requestAnimationFrame(() => {
     window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 20);
   });
+}
+
+function confirmRemove(id) {
+  const account = (state.accounts ?? []).find((a) => a.id === id);
+  const name = account?.accountName ?? 'этот аккаунт';
+  if (confirm(`Удалить аккаунт ${name}? Фарм для него остановится, сохранённый токен будет удалён, для входа понадобится QR-код.`)) {
+    window.farmer.removeAccount(id);
+  }
 }
 
 function toggleFarm() {
@@ -201,14 +253,34 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+function normalize(next) {
+  if (!next) return next;
+  return {
+    ...(next.selected ?? { status: 'idle', queue: [], totalCards: 0 }),
+    accounts: next.accounts ?? [],
+    selectedId: next.selectedId,
+    encryptionAvailable: next.encryptionAvailable,
+    autostart: next.autostart,
+    version: next.version,
+  };
+}
+
 let lastStateJson = '';
 window.farmer.onState((next) => {
   const json = JSON.stringify(next);
   if (json === lastStateJson) return;
   lastStateJson = json;
-  state = next;
+  state = normalize(next);
   render();
 });
+
+// Тиканье таймера раз в секунду — только renderer и только пока окно
+// открыто: в трее окно уничтожается, интервала нет, CPU в фоне 0.
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
+  const el = document.getElementById('farmTimer');
+  if (el) el.textContent = timerText();
+}, 1000);
 window.farmer.onLog((line) => {
   logLines.push(line);
   if (logLines.length > 300) logLines.shift();
@@ -221,7 +293,7 @@ window.farmer.onLog((line) => {
 });
 
 window.farmer.getState().then(({ state: initial, log }) => {
-  state = initial;
+  state = normalize(initial);
   logLines = log;
   render();
 });

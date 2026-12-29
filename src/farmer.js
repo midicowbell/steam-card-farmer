@@ -43,6 +43,8 @@ export class SteamCardFarmer extends EventEmitter {
     this.accountName = null;
     this.queue = [];
     this.currentGame = null;
+    this.currentGameSince = null; // когда начали фармить текущую игру (ms)
+    this.lastDropAt = null; // последний дроп в текущей игре (ms)
     this.blocked = false;
     this.error = null;
 
@@ -65,6 +67,8 @@ export class SteamCardFarmer extends EventEmitter {
       accountName: this.accountName,
       queue: this.queue,
       currentGame: this.currentGame,
+      currentGameSince: this.currentGameSince,
+      lastDropAt: this.lastDropAt,
       blocked: this.blocked,
       totalCards,
       error: this.error,
@@ -309,6 +313,8 @@ export class SteamCardFarmer extends EventEmitter {
       }
 
       if (!this.currentGame) {
+        this.currentGameSince = null;
+        this.lastDropAt = null;
         this.log('Все карточки выбиты. Фармить больше нечего.');
         this.#setStatus('done');
         this.emit('queueDone');
@@ -321,6 +327,11 @@ export class SteamCardFarmer extends EventEmitter {
         return;
       }
 
+      if (this.currentGameSince == null || this._timedAppid !== this.currentGame.appid) {
+        this._timedAppid = this.currentGame.appid;
+        this.currentGameSince = Date.now();
+        this.lastDropAt = null;
+      }
       if (!this.blocked) {
         this.client.gamesPlayed(this.currentGame.appid);
       }
@@ -356,6 +367,7 @@ export class SteamCardFarmer extends EventEmitter {
       const before = this.currentGame.dropsRemaining;
       const after = updated?.dropsRemaining ?? 0;
       if (before != null && after < before) {
+        this.lastDropAt = Date.now();
         this.log(`Выпала карточка из ${this.currentGame.name}! Осталось: ${after}.`);
         this.emit('cardDropped', { game: this.currentGame, remaining: after });
       } else {
@@ -370,6 +382,9 @@ export class SteamCardFarmer extends EventEmitter {
   /** Запуск: вход, очередь и фарм до остановки/конца очереди. */
   start({ listOnly = false } = {}) {
     if (this.running) return this.running;
+    this.currentGameSince = null;
+    this.lastDropAt = null;
+    this._timedAppid = null;
     this.stopping = false;
     this.error = null;
     this.running = (async () => {
@@ -426,6 +441,9 @@ export class SteamCardFarmer extends EventEmitter {
     this.accountName = null;
     this.queue = [];
     this.currentGame = null;
+    this.currentGameSince = null;
+    this.lastDropAt = null;
+    this._timedAppid = null;
     this.error = null;
     this.stopping = false;
     this.#setStatus('idle');

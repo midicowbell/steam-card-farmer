@@ -12,7 +12,7 @@ import {
   nativeImage,
 } from 'electron';
 import { SteamCardFarmer } from '../src/farmer.js';
-import { createSecureSessionStore } from './secure-session.js';
+import { createAccountsStore } from './accounts-store.js';
 
 // UI простой и статичный: GPU-процесс не нужен, экономим память в фоне.
 app.disableHardwareAcceleration();
@@ -25,33 +25,60 @@ let tray = null;
 let quitting = false;
 const logLines = [];
 
-const sessionStore = createSecureSessionStore({
-  file: path.join(app.getPath('userData'), 'session.json'),
+const accountsStore = createAccountsStore({
+  file: path.join(app.getPath('userData'), 'accounts.json'),
+  legacyFile: path.join(app.getPath('userData'), 'session.json'),
   safeStorage,
   log: (message) => pushLog(message),
 });
 
-const farmer = new SteamCardFarmer({
-  sessionStore,
-  qrHooks: { terminal: false },
-});
+/**
+ * Аккаунты как боты в ASF: у каждого свой SteamCardFarmer, фармят
+ * параллельно (разные аккаунты — можно, в отличие от игр одного).
+ * entry: {id, pending, farmer, qrDataUrl, qrScanned}
+ * pending — ещё не вошёл по QR, в хранилище его пока нет.
+ */
+const entries = new Map();
+let selectedId = null;
 
-let qrDataUrl = null;
-let qrScanned = false;
+const selectedEntry = () => entries.get(selectedId) ?? entries.values().next().value ?? null;
+const entryName = (entry) =>
+  entry.farmer.accountName ?? (entry.pending ? 'Новый аккаунт' : entry.id);
+const isRunning = (entry) =>
+  ['qr', 'connecting', 'farming', 'paused'].includes(entry.farmer.status);
 
 function uiState() {
+  const selected = selectedEntry();
   return {
-    ...farmer.getState(),
-    qrDataUrl,
-    qrScanned,
-    encryptionAvailable: sessionStore.encryptionAvailable(),
+    accounts: [...entries.values()].map((entry) => ({
+      id: entry.id,
+      pending: entry.pending,
+      accountName: entry.farmer.accountName,
+      status: entry.farmer.status,
+      currentGame: entry.farmer.currentGame
+        ? { appid: entry.farmer.currentGame.appid, name: entry.farmer.currentGame.name }
+        : null,
+      totalCards: entry.farmer.getState().totalCards,
+    })),
+    selectedId: selected?.id ?? null,
+    selected: selected
+      ? {
+          id: selected.id,
+          pending: selected.pending,
+          ...selected.farmer.getState(),
+          qrDataUrl: selected.qrDataUrl,
+          qrScanned: selected.qrScanned,
+        }
+      : null,
+    encryptionAvailable: accountsStore.encryptionAvailable(),
     autostart: app.getLoginItemSettings().openAtLogin,
     version: app.getVersion(),
   };
 }
 
-function pushLog(message) {
-  const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${message}`;
+function pushLog(message, entry = null) {
+  const prefix = entry && entries.size > 1 ? `[${entryName(entry)}] ` : '';
+  const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${prefix}${message}`;
   logLines.push(line);
   if (logLines.length > 300) logLines.shift();
   window?.webContents.send('farmer:log', line);
@@ -62,44 +89,135 @@ function pushState() {
   updateTrayMenu();
 }
 
-farmer.on('log', pushLog);
-farmer.on('state', pushState);
-farmer.on('qr', async (url) => {
-  qrScanned = false;
-  try {
-    qrDataUrl = await QRCode.toDataURL(url, { width: 280, margin: 2 });
-  } catch {
-    qrDataUrl = null;
-  }
-  pushState();
-});
-farmer.on('qrScanned', () => {
-  qrScanned = true;
-  pushState();
-});
-farmer.on('cardDropped', ({ game, remaining }) => {
-  notify('Выпала карточка!', `${game.name}: осталось карточек — ${remaining}.`);
-});
-farmer.on('queueDone', () => {
-  notify('Фарм завершён', 'Все карточки выбиты, очередь пуста.');
-});
-
 function notify(title, body) {
   if (Notification.isSupported()) {
     new Notification({ title, body, icon: iconPath }).show();
   }
 }
 
-async function startFarming() {
-  qrDataUrl = null;
-  qrScanned = false;
+function createEntry(account = null) {
+  const entry = {
+    id: account?.id ?? `new-${Date.now()}`,
+    pending: !account,
+    qrDataUrl: null,
+    qrScanned: false,
+    farmer: null,
+  };
+  const farmer = new SteamCardFarmer({
+    sessionStore: accountsStore.sessionStoreFor(() => entry.id, (saved) =>
+      onAccountSaved(entry, saved),
+    ),
+    qrHooks: { terminal: false },
+  });
+  entry.farmer = farmer;
+  if (account?.accountName) farmer.accountName = account.accountName;
+
+  farmer.on('log', (message) => pushLog(message, entry));
+  farmer.on('state', pushState);
+  farmer.on('qr', async (url) => {
+    entry.qrScanned = false;
+    try {
+      entry.qrDataUrl = await QRCode.toDataURL(url, { width: 280, margin: 2 });
+    } catch {
+      entry.qrDataUrl = null;
+    }
+    pushState();
+  });
+  farmer.on('qrScanned', () => {
+    entry.qrScanned = true;
+    pushState();
+  });
+  farmer.on('cardDropped', ({ game, remaining }) => {
+    notify(
+      'Выпала карточка!',
+      `${entryName(entry)} · ${game.name}: осталось карточек — ${remaining}.`,
+    );
+  });
+  farmer.on('queueDone', () => {
+    notify('Фарм завершён', `${entryName(entry)}: все карточки выбиты, очередь пуста.`);
+  });
+
+  entries.set(entry.id, entry);
+  return entry;
+}
+
+/**
+ * Вход по QR / обновление токена сохранили аккаунт. Если это был
+ * pending-аккаунт, он получает настоящий id (SteamID); если такой
+ * аккаунт уже есть — дубль не плодим: обновили токен, pending гасим.
+ */
+function onAccountSaved(entry, saved) {
+  if (entry.id === saved.id) {
+    entry.pending = false;
+    if (selectedId === entry.id) accountsStore.setSelected(entry.id);
+    pushState();
+    return;
+  }
+  const duplicate = entries.get(saved.id);
+  entries.delete(entry.id);
+  if (duplicate && duplicate !== entry) {
+    pushLog(`Аккаунт ${saved.accountName ?? saved.id} уже добавлен, токен обновлён.`, entry);
+    if (selectedId === entry.id) selectedId = duplicate.id;
+    queueMicrotask(() => entry.farmer.stop());
+  } else {
+    entry.id = saved.id;
+    entry.pending = false;
+    entries.set(entry.id, entry);
+    if (selectedId == null || !entries.has(selectedId)) selectedId = entry.id;
+    if (selectedId === entry.id) accountsStore.setSelected(entry.id);
+  }
+  pushState();
+}
+
+async function startEntry(entry) {
+  entry.qrDataUrl = null;
+  entry.qrScanned = false;
   try {
-    await farmer.start();
+    await entry.farmer.start();
   } catch (err) {
-    pushLog(`Ошибка: ${err.message}`);
+    pushLog(`Ошибка: ${err.message}`, entry);
   } finally {
     pushState();
   }
+}
+
+function selectEntry(id) {
+  if (!entries.has(id)) return;
+  selectedId = id;
+  if (!entries.get(id).pending) accountsStore.setSelected(id);
+  pushState();
+}
+
+function addAccount() {
+  const pending = [...entries.values()].find((entry) => entry.pending);
+  if (pending) {
+    selectEntry(pending.id);
+    return pending;
+  }
+  const entry = createEntry();
+  selectedId = entry.id;
+  pushState();
+  startEntry(entry);
+  return entry;
+}
+
+async function removeAccount(id) {
+  const entry = entries.get(id);
+  if (!entry) return;
+  const name = entryName(entry);
+  entries.delete(id);
+  await entry.farmer.logout().catch(() => {}); // стоп + удаление токена из списка
+  await accountsStore.remove(id).catch(() => {});
+  pushLog(`Аккаунт ${name} удалён.`);
+  if (selectedId === id) {
+    selectedId = entries.keys().next().value ?? null;
+  }
+  if (entries.size === 0) {
+    // Как раньше при выходе из единственного аккаунта: сразу QR.
+    addAccount();
+    return;
+  }
+  pushState();
 }
 
 function createWindow() {
@@ -151,30 +269,58 @@ function showWindow() {
   window.focus();
 }
 
+const TRAY_STATUS = {
+  farming: 'фарм идёт',
+  paused: 'пауза',
+  connecting: 'подключаюсь',
+  qr: 'жду QR',
+  done: 'всё выбито',
+  error: 'ошибка',
+  stopped: 'остановлен',
+  idle: 'остановлен',
+};
+
 function updateTrayMenu() {
   if (!tray) return;
-  const farming = ['farming', 'paused', 'connecting', 'qr'].includes(farmer.status);
+  const list = [...entries.values()];
+  const anyRunning = list.some(isRunning);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Открыть', click: showWindow },
-      farming
-        ? { label: 'Стоп', click: () => farmer.stop() }
-        : { label: 'Фармить', click: () => startFarming() },
+      { type: 'separator' },
+      ...list.map((entry) => ({
+        label:
+          `${entryName(entry)} — ${TRAY_STATUS[entry.farmer.status] ?? entry.farmer.status}` +
+          (entry.farmer.currentGame && isRunning(entry)
+            ? `: ${entry.farmer.currentGame.name}`
+            : ''),
+        click: () => {
+          selectEntry(entry.id);
+          showWindow();
+        },
+      })),
+      { type: 'separator' },
+      anyRunning
+        ? { label: 'Стоп все', click: () => list.forEach((e) => e.farmer.stop()) }
+        : { label: 'Фармить все', click: () => list.forEach((e) => startEntry(e)) },
       { type: 'separator' },
       {
         label: 'Выход',
         click: () => {
           quitting = true;
-          farmer.stop();
+          list.forEach((e) => e.farmer.stop());
           app.quit();
         },
       },
     ]),
   );
-  const current = farmer.currentGame;
+  const farming = list.filter(
+    (e) => e.farmer.status === 'farming' && e.farmer.currentGame,
+  );
   tray.setToolTip(
-    farming && current
-      ? `Steam Card Farmer — фармлю ${current.name}`
+    farming.length
+      ? `Steam Card Farmer — фармят ${farming.length}: ` +
+          farming.map((e) => `${entryName(e)} (${e.farmer.currentGame.name})`).join(', ')
       : 'Steam Card Farmer',
   );
 }
@@ -196,20 +342,24 @@ ipcMain.handle('farmer:minimize', () => window?.minimize());
 ipcMain.handle('farmer:close', () => window?.close());
 ipcMain.handle('farmer:get-state', () => ({ state: uiState(), log: logLines }));
 ipcMain.handle('farmer:start', () => {
-  startFarming();
+  const entry = selectedEntry();
+  if (entry) startEntry(entry);
   return uiState();
 });
 ipcMain.handle('farmer:stop', () => {
-  farmer.stop();
+  selectedEntry()?.farmer.stop();
   return uiState();
 });
-ipcMain.handle('farmer:logout', async () => {
-  await farmer.logout();
-  qrDataUrl = null;
-  qrScanned = false;
-  pushState();
-  // Сразу показываем новый QR для входа.
-  startFarming();
+ipcMain.handle('farmer:select-account', (_event, id) => {
+  selectEntry(id);
+  return uiState();
+});
+ipcMain.handle('farmer:add-account', () => {
+  addAccount();
+  return uiState();
+});
+ipcMain.handle('farmer:remove-account', async (_event, id) => {
+  await removeAccount(id ?? selectedId);
   return uiState();
 });
 ipcMain.handle('farmer:set-autostart', (_event, enabled) => {
@@ -224,15 +374,26 @@ if (!gotLock) {
 } else {
   app.on('second-instance', showWindow);
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     app.setAppUserModelId('com.midicowbell.steam-card-farmer');
     Menu.setApplicationMenu(null);
     createWindow();
     createTray();
-    if (!sessionStore.encryptionAvailable()) {
-      pushLog('ВНИМАНИЕ: шифрование токена (safeStorage) недоступно на этой системе.');
+    if (!accountsStore.encryptionAvailable()) {
+      pushLog('ВНИМАНИЕ: шифрование токенов (safeStorage) недоступно на этой системе.');
     }
-    startFarming();
+    const { accounts, selectedId: savedSelected } = await accountsStore.load();
+    for (const account of accounts) createEntry(account);
+    selectedId =
+      savedSelected && entries.has(savedSelected)
+        ? savedSelected
+        : (entries.keys().next().value ?? null);
+    pushState();
+    if (entries.size === 0) {
+      addAccount(); // первый запуск: QR для первого аккаунта
+    } else {
+      for (const entry of entries.values()) startEntry(entry);
+    }
   });
 
   app.on('window-all-closed', () => {
@@ -241,6 +402,6 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     quitting = true;
-    farmer.stop();
+    for (const entry of entries.values()) entry.farmer.stop();
   });
 }

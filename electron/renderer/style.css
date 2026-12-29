@@ -116,3 +116,24 @@ kbd{font:600 10px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,2
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:99px;border:3px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-track{background:transparent}
+/* Переключатель аккаунтов: стеклянные пилюли как статус-пилюля в шапке */
+.accounts{display:flex;flex-wrap:wrap;gap:7px;padding:12px 18px 0 60px}
+.accpill{display:inline-flex;align-items:center;border-radius:999px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.11);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14);transition:background .12s,border-color .12s}
+.accpill:hover{background:rgba(255,255,255,.1)}
+.accpill.sel{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.1));
+  border-color:rgba(255,255,255,.26)}
+.accmain{display:flex;align-items:center;gap:7px;background:none;border:0;cursor:pointer;
+  padding:6px 4px 6px 12px;font:600 12px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,250,.85)}
+.accpill.sel .accmain{color:#fff}
+.accname{white-space:nowrap}
+.accgame{font-weight:500;color:rgba(235,235,245,.48);white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.accx{background:none;border:0;cursor:pointer;padding:6px 10px 6px 2px;
+  font:500 13px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(235,235,245,.4);transition:color .12s}
+.accx:hover{color:#ff8a8a}
+.accpill.add{cursor:pointer;padding:6px 13px;font:600 12px Inter,-apple-system,'Segoe UI',sans-serif;
+  color:rgba(245,245,250,.78)}
+.accpill.add:hover{color:#fff}
+.dot.warn{background:#fbbf24;box-shadow:0 0 8px #fbbf24}
+.dot.off{background:#8e8e96;box-shadow:none}

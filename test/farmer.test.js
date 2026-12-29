@@ -62,6 +62,8 @@ test('ядро: фарм по одной, выпадение, автоперех
     fetchQueueFn: async () => queues[Math.min(calls++, queues.length - 1)],
   });
   const drops = [];
+  const snapshots = [];
+  farmer.on('state', (st) => snapshots.push(st));
   farmer.on('cardDropped', ({ game: g }) => drops.push(g.appid));
   let done = false;
   farmer.on('queueDone', () => { done = true; });
@@ -74,6 +76,12 @@ test('ядро: фарм по одной, выпадение, автоперех
   // Игры запускались строго по одной, в конце — снятие игры.
   assert.deepEqual(client.played.filter((a) => a !== undefined), [1, 2, []]);
   assert.equal(client.persona, SteamUser.EPersonaState.Invisible);
+  // Таймер текущей игры: старт и последний дроп отдаются в state.
+  const farming = snapshots.filter((st) => st.status === 'farming');
+  assert.ok(farming.length >= 2);
+  assert.ok(farming.every((st) => st.currentGameSince > 0));
+  const afterDrop = snapshots.find((st) => st.lastDropAt != null);
+  assert.ok(afterDrop.lastDropAt >= afterDrop.currentGameSince);
 });
 
 test('ядро: мёртвый сохранённый токен ведёт к входу по QR', async () => {

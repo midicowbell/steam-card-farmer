@@ -2,58 +2,72 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
- * Хранение токена сессии для Electron.
+ * Хранение секретов для Electron в JSON-обёртке {encrypted, data}.
  * Если safeStorage доступен (на Windows это DPAPI, ключ привязан к
- * пользователю Windows) — токен шифруется. Если нет — пишем как есть,
- * но честно помечаем encrypted:false, чтобы UI показал предупреждение.
+ * пользователю Windows) — содержимое шифруется. Если нет — пишем как
+ * есть, но честно помечаем encrypted:false, чтобы UI показал предупреждение.
  */
-export function createSecureSessionStore({ file, safeStorage, log = () => {} }) {
-  const encryptionAvailable = () => {
-    try {
-      return Boolean(safeStorage?.isEncryptionAvailable());
-    } catch {
-      return false;
-    }
-  };
+export function encryptionAvailable(safeStorage) {
+  try {
+    return Boolean(safeStorage?.isEncryptionAvailable());
+  } catch {
+    return false;
+  }
+}
 
-  return {
-    encryptionAvailable,
-
-    async loadSession() {
-      try {
-        const raw = await readFile(file, 'utf8');
-        const wrapper = JSON.parse(raw);
-        if (wrapper.encrypted) {
-          if (!encryptionAvailable()) {
-            log('Токен зашифрован, но safeStorage сейчас недоступен — нужен вход по QR.');
-            return null;
-          }
-          const plain = safeStorage.decryptString(Buffer.from(wrapper.data, 'base64'));
-          const session = JSON.parse(plain);
-          return session.refreshToken ? session : null;
-        }
-        const session = wrapper.data;
-        return session?.refreshToken ? session : null;
-      } catch {
+/** Читает зашифрованный JSON. null — файла нет или он нечитаем. */
+export async function readSecureJson(file, safeStorage, log = () => {}) {
+  let raw;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const wrapper = JSON.parse(raw);
+    if (wrapper.encrypted) {
+      if (!encryptionAvailable(safeStorage)) {
+        log('Данные зашифрованы, но safeStorage сейчас недоступен — нужен вход по QR.');
         return null;
       }
+      const plain = safeStorage.decryptString(Buffer.from(wrapper.data, 'base64'));
+      return JSON.parse(plain);
+    }
+    return wrapper.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSecureJson(file, data, safeStorage, log = () => {}) {
+  await mkdir(path.dirname(file), { recursive: true });
+  let wrapper;
+  if (encryptionAvailable(safeStorage)) {
+    wrapper = {
+      encrypted: true,
+      data: safeStorage.encryptString(JSON.stringify(data)).toString('base64'),
+    };
+  } else {
+    log('ВНИМАНИЕ: safeStorage недоступен, данные сохранены без шифрования.');
+    wrapper = { encrypted: false, data };
+  }
+  const tmpFile = `${file}.tmp`;
+  await writeFile(tmpFile, JSON.stringify(wrapper), 'utf8');
+  await rename(tmpFile, file);
+}
+
+/** Одноаккаунтное хранилище токена (legacy session.json, миграция). */
+export function createSecureSessionStore({ file, safeStorage, log = () => {} }) {
+  return {
+    encryptionAvailable: () => encryptionAvailable(safeStorage),
+
+    async loadSession() {
+      const session = await readSecureJson(file, safeStorage, log);
+      return session?.refreshToken ? session : null;
     },
 
     async saveSession(session) {
-      await mkdir(path.dirname(file), { recursive: true });
-      let wrapper;
-      if (encryptionAvailable()) {
-        wrapper = {
-          encrypted: true,
-          data: safeStorage.encryptString(JSON.stringify(session)).toString('base64'),
-        };
-      } else {
-        log('ВНИМАНИЕ: safeStorage недоступен, токен сохранён без шифрования.');
-        wrapper = { encrypted: false, data: session };
-      }
-      const tmpFile = `${file}.tmp`;
-      await writeFile(tmpFile, JSON.stringify(wrapper), 'utf8');
-      await rename(tmpFile, file);
+      await writeSecureJson(file, session, safeStorage, log);
     },
 
     async clearSession() {
