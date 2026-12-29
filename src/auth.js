@@ -3,7 +3,30 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import qrcodeTerminal from 'qrcode-terminal';
 import { EAuthTokenPlatformType, LoginSession } from 'steam-session';
+import WebSocketCMTransportModule from 'steam-session/dist/transports/WebSocketCMTransport.js';
 import { dataDir } from './session-store.js';
+
+// Баг steam-session 1.9.4 (последняя версия): _disconnectIfApplicable не
+// проверяет _websocket на null. Если соединение уже закрылось (обработчик
+// disconnected ставит _websocket = null), а следом приходит
+// ClientLogOnResponse, библиотека падает с необработанным
+// "Cannot read properties of null (reading 'state')" и уносит всё
+// приложение. Чиним прототип: нет сокета — отключать нечего.
+const WebSocketCMTransport =
+  WebSocketCMTransportModule.default ?? WebSocketCMTransportModule;
+if (
+  WebSocketCMTransport?.prototype &&
+  !WebSocketCMTransport.prototype.__scfNullGuard
+) {
+  const original = WebSocketCMTransport.prototype._disconnectIfApplicable;
+  WebSocketCMTransport.prototype._disconnectIfApplicable = function () {
+    if (!this._websocket) return;
+    return original.call(this);
+  };
+  WebSocketCMTransport.prototype.__scfNullGuard = true;
+}
+
+export { WebSocketCMTransport };
 
 export const qrPngFile = path.join(dataDir, 'qr-login.png');
 
@@ -95,9 +118,26 @@ export async function qrLogin(log = console.log, maxAttempts = 5, hooks = {}) {
     try {
       return await qrLoginAttempt(log, hooks);
     } catch (err) {
-      if (err.code !== 'QR_TIMEOUT' || attempt === maxAttempts) {
+      // Steam может отбросить соединение с CM-сервером (TryAnotherCM,
+      // ServiceUnavailable и т.п.) — это не повод сдаваться, пробуем ещё раз
+      // с новым QR, как при истечении кода.
+      const transient =
+        err.code === 'QR_TIMEOUT' ||
+        [2, 3, 10, 20, 48, 87].includes(err.eresult) ||
+        /ServiceUnavailable|TryAnotherCM|timed out|ECONNRESET|ETIMEDOUT/i.test(
+          err.message ?? '',
+        );
+      if (!transient || attempt === maxAttempts) {
         await rm(qrPngFile, { force: true }).catch(() => {});
         throw err;
+      }
+      if (err.code !== 'QR_TIMEOUT') {
+        log(
+          `Steam оборвал соединение при входе (${err.message}), пробую ещё раз ` +
+            `(попытка ${attempt + 1} из ${maxAttempts})…`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        continue;
       }
       log(
         `QR-код истёк, генерирую новый (попытка ${attempt + 1} из ${maxAttempts}).` +
