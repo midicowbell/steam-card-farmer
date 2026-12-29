@@ -249,12 +249,13 @@ async function removeAccount(id) {
  */
 function setupAutoUpdate() {
   if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = null;
 
   autoUpdater.on('update-available', (info) => {
-    updateState = { status: 'downloading', version: info.version, percent: 0 };
+    if (updateState?.status === 'downloading' || updateState?.status === 'downloaded') return;
+    updateState = { status: 'available', version: info.version, percent: 0 };
     pushLog(L('updateFound', { version: info.version }));
     pushState();
   });
@@ -429,6 +430,16 @@ ipcMain.handle('farmer:add-account', () => {
 ipcMain.handle('farmer:remove-account', async (_event, id) => {
   await removeAccount(id ?? selectedId);
   return uiState();
+});
+ipcMain.handle('farmer:download-update', () => {
+  if (updateState?.status !== 'available') return;
+  updateState = { ...updateState, status: 'downloading', percent: 0 };
+  pushState();
+  autoUpdater.downloadUpdate().catch((err) => {
+    pushLog(L('updateCheckFailed', { message: err.message }));
+    updateState = { ...updateState, status: 'available', percent: 0 };
+    pushState();
+  });
 });
 ipcMain.handle('farmer:install-update', () => {
   if (updateState?.status !== 'downloaded') return;

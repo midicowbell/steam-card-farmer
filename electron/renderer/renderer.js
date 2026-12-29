@@ -147,21 +147,17 @@ function currentHtml(current, paused) {
     </div>`;
 }
 
-function updateHtml() {
+function updateButtonHtml() {
   const update = state.update;
   if (!update) return '';
+  if (update.status === 'available') {
+    return `<button class="updbtn" id="downloadUpdate" title="${t('updateAvailable', { version: esc(update.version) })}">↓ ${t('updateButton', { version: esc(update.version) })}</button>`;
+  }
   if (update.status === 'downloading') {
-    return `<div class="updatebanner">
-      <span class="dot warn"></span>
-      <span>${t('updateDownloading', { version: esc(update.version), percent: update.percent ?? 0 })}</span>
-    </div>`;
+    return `<span class="updbtn busy">${t('updateDownloading', { version: esc(update.version), percent: update.percent ?? 0 })}</span>`;
   }
   if (update.status === 'downloaded') {
-    return `<div class="updatebanner ready">
-      <span class="dot"></span>
-      <span>${t('updateAvailable', { version: esc(update.version) })}</span>
-      <button class="glassbtn go" id="installUpdate">${t('restart')}</button>
-    </div>`;
+    return `<button class="updbtn ready" id="installUpdate" title="${t('updateAvailable', { version: esc(update.version) })}">${t('updateButton', { version: esc(update.version) })} · ${t('restart')}</button>`;
   }
   return '';
 }
@@ -278,13 +274,12 @@ function render() {
     ${progressLineHtml()}
     <div class="account">${accountLine}</div>
     ${accountsHtml()}
-    ${updateHtml()}
     ${state.encryptionAvailable ? '' : `<div class="banner">${t('encryptionWarning')}</div>`}
     <main>${body}</main>
     <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>
     <footer class="foot">
       <span class="logo small">${LOGO}</span>
-      <span class="ver">Steam Card Farmer · v${esc(state.version ?? '')}</span>
+      <span class="ver">Steam Card Farmer · v${esc(state.version ?? '')}</span>${updateButtonHtml()}
       <span class="spacer"></span>
       <button class="action" id="langBtn" title="${t('languageTitle')}">${state.lang === 'ru' ? 'RU' : 'EN'}<kbd>${state.lang === 'ru' ? 'EN' : 'RU'}</kbd></button>
       <button class="action" id="logBtn">${logOpen ? t('hideLog') : t('log')}<kbd>Ctrl</kbd><kbd>L</kbd></button>
@@ -310,6 +305,8 @@ function render() {
     window.farmer.addAccount());
   document.getElementById('installUpdate')?.addEventListener('click', () =>
     window.farmer.installUpdate());
+  document.getElementById('downloadUpdate')?.addEventListener('click', () =>
+    window.farmer.downloadUpdate());
   document.getElementById('logout')?.addEventListener('click', () =>
     confirmRemove(state.selectedId));
   const logEl = document.getElementById('log');

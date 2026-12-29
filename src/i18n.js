@@ -63,6 +63,7 @@ export const STRINGS = {
     // update banner
     updateDownloading: 'Скачиваю обновление {version}… {percent}%',
     updateAvailable: 'Доступно обновление {version}',
+    updateButton: 'Обновление {version}',
     restart: 'Перезапустить',
     encryptionWarning: 'Шифрование токенов средствами Windows (safeStorage/DPAPI) недоступно на этой системе — токены будут сохранены без шифрования. Не передавай файлы приложения другим людям.',
     // footer
@@ -97,7 +98,7 @@ export const STRINGS = {
     accountAlreadyAdded: 'Аккаунт {name} уже добавлен, токен обновлён.',
     accountRemoved: 'Аккаунт {name} удалён.',
     errorPrefix: 'Ошибка: {message}',
-    updateFound: 'Доступно обновление {version}, скачиваю в фоне…',
+    updateFound: 'Доступно обновление {version}. Нажми кнопку рядом с версией, чтобы скачать.',
     updateDownloaded: 'Обновление {version} скачано. Установится при перезапуске.',
     updateReadyTitle: 'Обновление готово',
     updateReadyBody: 'Steam Card Farmer {version} скачан. Перезапусти приложение, чтобы установить.',
@@ -210,6 +211,7 @@ export const STRINGS = {
     thisAccount: 'this account',
     updateDownloading: 'Downloading update {version}… {percent}%',
     updateAvailable: 'Update {version} available',
+    updateButton: 'Update {version}',
     restart: 'Restart',
     encryptionWarning: 'Token encryption via Windows (safeStorage/DPAPI) is unavailable on this system — tokens will be saved unencrypted. Do not share the app files with anyone.',
     log: 'Log',
@@ -241,7 +243,7 @@ export const STRINGS = {
     accountAlreadyAdded: 'Account {name} is already added, token updated.',
     accountRemoved: 'Account {name} removed.',
     errorPrefix: 'Error: {message}',
-    updateFound: 'Update {version} available, downloading in the background…',
+    updateFound: 'Update {version} available. Click the button next to the version to download it.',
     updateDownloaded: 'Update {version} downloaded. It will install on restart.',
     updateReadyTitle: 'Update ready',
     updateReadyBody: 'Steam Card Farmer {version} downloaded. Restart the app to install it.',

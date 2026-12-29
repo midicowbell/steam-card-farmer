@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('farmer', {
   minimize: () => ipcRenderer.invoke('farmer:minimize'),
   close: () => ipcRenderer.invoke('farmer:close'),
   installUpdate: () => ipcRenderer.invoke('farmer:install-update'),
+  downloadUpdate: () => ipcRenderer.invoke('farmer:download-update'),
   setAutostart: (enabled) => ipcRenderer.invoke('farmer:set-autostart', enabled),
   setLanguage: (lang) => ipcRenderer.invoke('farmer:set-language', lang),
   onState: (callback) => ipcRenderer.on('farmer:state', (_event, state) => callback(state)),
