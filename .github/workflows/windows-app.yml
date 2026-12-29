@@ -8,6 +8,10 @@ on:
 
 # contents: write нужен, чтобы electron-builder по тегу v* создал
 # GitHub Release с установщиком и latest.yml для автообновления.
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
