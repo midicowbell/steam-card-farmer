@@ -222,7 +222,7 @@ async function removeAccount(id) {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 620,
+    width: 600,
     height: 640,
     resizable: false,
     maximizable: false,
@@ -231,6 +231,7 @@ function createWindow() {
     // Liquid glass как у Raycast: безрамочное прозрачное окно, на Windows 11
     // размытие фона делает сама ОС (acrylic), на Win10/Linux стекло рисует CSS.
     frame: false,
+    roundedCorners: true,
     transparent: true,
     backgroundColor: '#00000000',
     ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
