@@ -104,11 +104,17 @@ async function startFarming() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 588,
+    width: 648,
     height: 640,
-    minWidth: 520,
-    minHeight: 420,
-    backgroundColor: '#0f0f11',
+    minWidth: 560,
+    minHeight: 340,
+    // Liquid glass как у Raycast: безрамочное прозрачное окно, на Windows 11
+    // размытие фона делает сама ОС (acrylic), на Win10/Linux стекло рисует CSS.
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
+    hasShadow: false,
     title: 'Steam Card Farmer',
     icon: iconPath,
     autoHideMenuBar: true,
@@ -180,10 +186,12 @@ function createTray() {
 
 ipcMain.handle('farmer:resize', (_event, height) => {
   if (!window || window.isMaximized() || !Number.isFinite(height)) return;
-  const target = Math.max(420, Math.min(900, Math.round(height)));
+  const target = Math.max(340, Math.min(940, Math.round(height)));
   const [width, current] = window.getContentSize();
   if (Math.abs(current - target) > 2) window.setContentSize(width, target);
 });
+ipcMain.handle('farmer:minimize', () => window?.minimize());
+ipcMain.handle('farmer:close', () => window?.close());
 ipcMain.handle('farmer:get-state', () => ({ state: uiState(), log: logLines }));
 ipcMain.handle('farmer:start', () => {
   startFarming();
