@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -13,20 +14,32 @@ import {
 } from 'electron';
 import electronUpdater from 'electron-updater';
 import { SteamCardFarmer } from '../src/farmer.js';
+import { STRINGS, detectLang, normalizeLang, t } from '../src/i18n.js';
 
 const { autoUpdater } = electronUpdater;
 import { createAccountsStore } from './accounts-store.js';
 
-// UI простой и статичный: GPU-процесс не нужен, экономим память в фоне.
+// The UI is simple and static: no GPU process needed, save background RAM.
 app.disableHardwareAcceleration();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const iconPath = path.join(here, '..', 'assets', 'icon.png');
 
+// UI language: saved choice wins, otherwise the system locale.
+const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+let lang = (() => {
+  try {
+    const saved = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    if (saved.lang === 'ru' || saved.lang === 'en') return saved.lang;
+  } catch { /* first launch */ }
+  return null; // resolved from app.getLocale() once ready
+})();
+const L = (key, params) => t(lang ?? 'en', key, params);
+
 let window = null;
 let tray = null;
 let quitting = false;
-// Автообновление: {status: 'downloading'|'downloaded', version, percent} | null
+// Auto-update: {status: 'downloading'|'downloaded', version, percent} | null
 let updateState = null;
 const logLines = [];
 
@@ -35,20 +48,21 @@ const accountsStore = createAccountsStore({
   legacyFile: path.join(app.getPath('userData'), 'session.json'),
   safeStorage,
   log: (message) => pushLog(message),
+  lang: () => lang ?? 'en',
 });
 
 /**
- * Аккаунты как боты в ASF: у каждого свой SteamCardFarmer, фармят
- * параллельно (разные аккаунты — можно, в отличие от игр одного).
+ * Accounts like ASF bots: each has its own SteamCardFarmer, farming
+ * in parallel (different accounts are fine, unlike games of one).
  * entry: {id, pending, farmer, qrDataUrl, qrScanned}
- * pending — ещё не вошёл по QR, в хранилище его пока нет.
+ * pending — not signed in via QR yet, not in storage.
  */
 const entries = new Map();
 let selectedId = null;
 
 const selectedEntry = () => entries.get(selectedId) ?? entries.values().next().value ?? null;
 const entryName = (entry) =>
-  entry.farmer.accountName ?? (entry.pending ? 'Новый аккаунт' : entry.id);
+  entry.farmer.accountName ?? (entry.pending ? L('newAccount') : entry.id);
 const isRunning = (entry) =>
   ['qr', 'connecting', 'farming', 'paused'].includes(entry.farmer.status);
 
@@ -75,6 +89,8 @@ function uiState() {
           qrScanned: selected.qrScanned,
         }
       : null,
+    lang: lang ?? 'en',
+    strings: STRINGS[lang ?? 'en'],
     encryptionAvailable: accountsStore.encryptionAvailable(),
     update: updateState,
     autostart: app.getLoginItemSettings().openAtLogin,
@@ -84,7 +100,7 @@ function uiState() {
 
 function pushLog(message, entry = null) {
   const prefix = entry && entries.size > 1 ? `[${entryName(entry)}] ` : '';
-  const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${prefix}${message}`;
+  const line = `[${new Date().toLocaleTimeString(lang === 'ru' ? 'ru-RU' : 'en-GB')}] ${prefix}${message}`;
   logLines.push(line);
   if (logLines.length > 300) logLines.shift();
   window?.webContents.send('farmer:log', line);
@@ -114,6 +130,7 @@ function createEntry(account = null) {
       onAccountSaved(entry, saved),
     ),
     qrHooks: { terminal: false },
+    lang: lang ?? 'en',
   });
   entry.farmer = farmer;
   if (account?.accountName) farmer.accountName = account.accountName;
@@ -134,13 +151,10 @@ function createEntry(account = null) {
     pushState();
   });
   farmer.on('cardDropped', ({ game, remaining }) => {
-    notify(
-      'Выпала карточка!',
-      `${entryName(entry)} · ${game.name}: осталось карточек — ${remaining}.`,
-    );
+    notify(L('cardDroppedTitle'), L('cardDroppedBody', { name: entryName(entry), game: game.name, remaining }));
   });
   farmer.on('queueDone', () => {
-    notify('Фарм завершён', `${entryName(entry)}: все карточки выбиты, очередь пуста.`);
+    notify(L('queueDoneTitle'), L('queueDoneBody', { name: entryName(entry) }));
   });
 
   entries.set(entry.id, entry);
@@ -148,9 +162,9 @@ function createEntry(account = null) {
 }
 
 /**
- * Вход по QR / обновление токена сохранили аккаунт. Если это был
- * pending-аккаунт, он получает настоящий id (SteamID); если такой
- * аккаунт уже есть — дубль не плодим: обновили токен, pending гасим.
+ * QR sign-in / token refresh saved the account. If it was a
+ * pending account, it gets its real id (SteamID); if such an
+ * account already exists — no duplicate: token updated, pending stopped.
  */
 function onAccountSaved(entry, saved) {
   if (entry.id === saved.id) {
@@ -162,7 +176,7 @@ function onAccountSaved(entry, saved) {
   const duplicate = entries.get(saved.id);
   entries.delete(entry.id);
   if (duplicate && duplicate !== entry) {
-    pushLog(`Аккаунт ${saved.accountName ?? saved.id} уже добавлен, токен обновлён.`, entry);
+    pushLog(L('accountAlreadyAdded', { name: saved.accountName ?? saved.id }), entry);
     if (selectedId === entry.id) selectedId = duplicate.id;
     queueMicrotask(() => entry.farmer.stop());
   } else {
@@ -181,7 +195,7 @@ async function startEntry(entry) {
   try {
     await entry.farmer.start();
   } catch (err) {
-    pushLog(`Ошибка: ${err.message}`, entry);
+    pushLog(L('errorPrefix', { message: err.message }), entry);
   } finally {
     pushState();
   }
@@ -212,14 +226,14 @@ async function removeAccount(id) {
   if (!entry) return;
   const name = entryName(entry);
   entries.delete(id);
-  await entry.farmer.logout().catch(() => {}); // стоп + удаление токена из списка
+  await entry.farmer.logout().catch(() => {}); // stop + remove the token from the list
   await accountsStore.remove(id).catch(() => {});
-  pushLog(`Аккаунт ${name} удалён.`);
+  pushLog(L('accountRemoved', { name }));
   if (selectedId === id) {
     selectedId = entries.keys().next().value ?? null;
   }
   if (entries.size === 0) {
-    // Как раньше при выходе из единственного аккаунта: сразу QR.
+    // Like before when signing out of the only account: straight to QR.
     addAccount();
     return;
   }
@@ -227,11 +241,11 @@ async function removeAccount(id) {
 }
 
 /**
- * Автообновление через GitHub Releases (electron-updater).
- * Работает только в установленной NSIS-версии: в dev и в portable
- * exe обновлять нечего, тихо пропускаем. Скачивание в фоне само,
- * установка — только по кнопке в окне или при обычном выходе,
- * фарм молча не прерываем. Ошибки проверки — только в лог.
+ * Auto-update via GitHub Releases (electron-updater).
+ * Only works in the installed NSIS build: in dev and portable
+ * exe there is nothing to update; skip quietly. Downloads happen in the background,
+ * installing happens only via the button in the window or on normal quit,
+ * farming is never interrupted silently. Check errors go to the log only.
  */
 function setupAutoUpdate() {
   if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
@@ -241,7 +255,7 @@ function setupAutoUpdate() {
 
   autoUpdater.on('update-available', (info) => {
     updateState = { status: 'downloading', version: info.version, percent: 0 };
-    pushLog(`Доступно обновление ${info.version}, скачиваю в фоне…`);
+    pushLog(L('updateFound', { version: info.version }));
     pushState();
   });
   autoUpdater.on('download-progress', (progress) => {
@@ -253,16 +267,13 @@ function setupAutoUpdate() {
   });
   autoUpdater.on('update-downloaded', (info) => {
     updateState = { status: 'downloaded', version: info.version, percent: 100 };
-    pushLog(`Обновление ${info.version} скачано. Установится при перезапуске.`);
-    notify(
-      'Обновление готово',
-      `Steam Card Farmer ${info.version} скачан. Перезапусти приложение, чтобы установить.`,
-    );
+    pushLog(L('updateDownloaded', { version: info.version }));
+    notify(L('updateReadyTitle'), L('updateReadyBody', { version: info.version }));
     pushState();
   });
   autoUpdater.on('error', (err) => {
-    // Нет сети / релиз ещё не опубликован — не пугаем, просто лог.
-    pushLog(`Проверка обновлений не удалась: ${err.message}`);
+    // No network / release not published yet — no scare, just log.
+    pushLog(L('updateCheckFailed', { message: err.message }));
     if (updateState?.status === 'downloading') {
       updateState = null;
       pushState();
@@ -271,7 +282,7 @@ function setupAutoUpdate() {
 
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   check();
-  // Раз в 4 часа достаточно: приложение живёт в трее сутками.
+  // Every 4 hours is enough: the app lives in the tray for days.
   setInterval(check, 4 * 60 * 60 * 1000).unref();
 }
 
@@ -283,8 +294,8 @@ function createWindow() {
     maximizable: false,
     fullscreenable: false,
     minHeight: 340,
-    // Liquid glass как у Raycast: безрамочное прозрачное окно, на Windows 11
-    // размытие фона делает сама ОС (acrylic), на Win10/Linux стекло рисует CSS.
+    // Raycast-style liquid glass: frameless transparent window; on Windows 11
+    // the OS does the background blur (acrylic); on Win10/Linux CSS draws the glass.
     frame: false,
     roundedCorners: true,
     transparent: true,
@@ -305,9 +316,9 @@ function createWindow() {
   });
   window.loadFile(path.join(here, 'renderer', 'index.html'));
 
-  // Закрытие окна = в трей: окно полностью уничтожается, renderer-процесс
-  // завершается и не ест ни CPU, ни RAM. Фарм живёт в main-процессе,
-  // состояние и лог копятся здесь и отдадутся при следующем открытии.
+  // Closing the window = to tray: the window is fully destroyed, the renderer
+  // exits and eats no CPU or RAM. Farming lives in the main process,
+  // state and log accumulate here and are handed over on next open.
   window.on('close', (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -325,15 +336,15 @@ function showWindow() {
   window.focus();
 }
 
-const TRAY_STATUS = {
-  farming: 'фарм идёт',
-  paused: 'пауза',
-  connecting: 'подключаюсь',
-  qr: 'жду QR',
-  done: 'всё выбито',
-  error: 'ошибка',
-  stopped: 'остановлен',
-  idle: 'остановлен',
+const TRAY_STATUS_KEYS = {
+  farming: 'trayStatusFarming',
+  paused: 'trayStatusPaused',
+  connecting: 'trayStatusConnecting',
+  qr: 'trayStatusQr',
+  done: 'trayStatusDone',
+  error: 'trayStatusError',
+  stopped: 'trayStatusStopped',
+  idle: 'trayStatusStopped',
 };
 
 function updateTrayMenu() {
@@ -342,11 +353,11 @@ function updateTrayMenu() {
   const anyRunning = list.some(isRunning);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Открыть', click: showWindow },
+      { label: L('trayOpen'), click: showWindow },
       { type: 'separator' },
       ...list.map((entry) => ({
         label:
-          `${entryName(entry)} — ${TRAY_STATUS[entry.farmer.status] ?? entry.farmer.status}` +
+          `${entryName(entry)} — ${TRAY_STATUS_KEYS[entry.farmer.status] ? L(TRAY_STATUS_KEYS[entry.farmer.status]) : entry.farmer.status}` +
           (entry.farmer.currentGame && isRunning(entry)
             ? `: ${entry.farmer.currentGame.name}`
             : ''),
@@ -357,11 +368,11 @@ function updateTrayMenu() {
       })),
       { type: 'separator' },
       anyRunning
-        ? { label: 'Стоп все', click: () => list.forEach((e) => e.farmer.stop()) }
-        : { label: 'Фармить все', click: () => list.forEach((e) => startEntry(e)) },
+        ? { label: L('trayStopAll'), click: () => list.forEach((e) => e.farmer.stop()) }
+        : { label: L('trayFarmAll'), click: () => list.forEach((e) => startEntry(e)) },
       { type: 'separator' },
       {
-        label: 'Выход',
+        label: L('trayQuit'),
         click: () => {
           quitting = true;
           list.forEach((e) => e.farmer.stop());
@@ -375,8 +386,10 @@ function updateTrayMenu() {
   );
   tray.setToolTip(
     farming.length
-      ? `Steam Card Farmer — фармят ${farming.length}: ` +
-          farming.map((e) => `${entryName(e)} (${e.farmer.currentGame.name})`).join(', ')
+      ? `Steam Card Farmer — ${L('trayFarming', {
+          n: farming.length,
+          list: farming.map((e) => `${entryName(e)} (${e.farmer.currentGame.name})`).join(', '),
+        })}`
       : 'Steam Card Farmer',
   );
 }
@@ -422,8 +435,17 @@ ipcMain.handle('farmer:install-update', () => {
   if (updateState?.status !== 'downloaded') return;
   quitting = true;
   for (const entry of entries.values()) entry.farmer.stop();
-  // Тихая установка и запуск новой версии после неё.
+  // Silent install, then launch the new version.
   autoUpdater.quitAndInstall(true, true);
+});
+ipcMain.handle('farmer:set-language', (_event, next) => {
+  lang = normalizeLang(next);
+  try {
+    writeFileSync(settingsFile, JSON.stringify({ lang }), 'utf8');
+  } catch { /* settings are best-effort */ }
+  for (const entry of entries.values()) entry.farmer.setLanguage(lang);
+  pushState();
+  return uiState();
 });
 ipcMain.handle('farmer:set-autostart', (_event, enabled) => {
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
@@ -438,13 +460,14 @@ if (!gotLock) {
   app.on('second-instance', showWindow);
 
   app.whenReady().then(async () => {
+    lang ??= detectLang(app.getLocale());
     app.setAppUserModelId('com.midicowbell.steam-card-farmer');
     Menu.setApplicationMenu(null);
     createWindow();
     createTray();
     setupAutoUpdate();
     if (!accountsStore.encryptionAvailable()) {
-      pushLog('ВНИМАНИЕ: шифрование токенов (safeStorage) недоступно на этой системе.');
+      pushLog(L('encryptionUnavailableLog'));
     }
     const { accounts, selectedId: savedSelected } = await accountsStore.load();
     for (const account of accounts) createEntry(account);
@@ -454,14 +477,14 @@ if (!gotLock) {
         : (entries.keys().next().value ?? null);
     pushState();
     if (entries.size === 0) {
-      addAccount(); // первый запуск: QR для первого аккаунта
+      addAccount(); // first launch: QR for the first account
     } else {
       for (const entry of entries.values()) startEntry(entry);
     }
   });
 
   app.on('window-all-closed', () => {
-    // Живём в трее, не выходим.
+    // Live in the tray, do not quit.
   });
 
   app.on('before-quit', () => {

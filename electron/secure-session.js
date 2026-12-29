@@ -1,11 +1,14 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { t } from '../src/i18n.js';
+
+const resolveLang = (lang) => (typeof lang === 'function' ? lang() : lang);
 
 /**
- * Хранение секретов для Electron в JSON-обёртке {encrypted, data}.
- * Если safeStorage доступен (на Windows это DPAPI, ключ привязан к
- * пользователю Windows) — содержимое шифруется. Если нет — пишем как
- * есть, но честно помечаем encrypted:false, чтобы UI показал предупреждение.
+ * Secret storage for Electron in a {encrypted, data} JSON wrapper.
+ * If safeStorage is available (DPAPI on Windows, key bound to the
+ * Windows user) the contents are encrypted. If not, we write them
+ * as-is but honestly marked encrypted:false so the UI can warn.
  */
 export function encryptionAvailable(safeStorage) {
   try {
@@ -15,8 +18,8 @@ export function encryptionAvailable(safeStorage) {
   }
 }
 
-/** Читает зашифрованный JSON. null — файла нет или он нечитаем. */
-export async function readSecureJson(file, safeStorage, log = () => {}) {
+/** Reads encrypted JSON. null — missing or unreadable file. */
+export async function readSecureJson(file, safeStorage, log = () => {}, lang = 'ru') {
   let raw;
   try {
     raw = await readFile(file, 'utf8');
@@ -27,7 +30,7 @@ export async function readSecureJson(file, safeStorage, log = () => {}) {
     const wrapper = JSON.parse(raw);
     if (wrapper.encrypted) {
       if (!encryptionAvailable(safeStorage)) {
-        log('Данные зашифрованы, но safeStorage сейчас недоступен — нужен вход по QR.');
+        log(t(resolveLang(lang), 'encryptedNoSafeStorage'));
         return null;
       }
       const plain = safeStorage.decryptString(Buffer.from(wrapper.data, 'base64'));
@@ -39,7 +42,7 @@ export async function readSecureJson(file, safeStorage, log = () => {}) {
   }
 }
 
-export async function writeSecureJson(file, data, safeStorage, log = () => {}) {
+export async function writeSecureJson(file, data, safeStorage, log = () => {}, lang = 'ru') {
   await mkdir(path.dirname(file), { recursive: true });
   let wrapper;
   if (encryptionAvailable(safeStorage)) {
@@ -48,7 +51,7 @@ export async function writeSecureJson(file, data, safeStorage, log = () => {}) {
       data: safeStorage.encryptString(JSON.stringify(data)).toString('base64'),
     };
   } else {
-    log('ВНИМАНИЕ: safeStorage недоступен, данные сохранены без шифрования.');
+    log(t(resolveLang(lang), 'savedUnencrypted'));
     wrapper = { encrypted: false, data };
   }
   const tmpFile = `${file}.tmp`;
@@ -56,18 +59,18 @@ export async function writeSecureJson(file, data, safeStorage, log = () => {}) {
   await rename(tmpFile, file);
 }
 
-/** Одноаккаунтное хранилище токена (legacy session.json, миграция). */
-export function createSecureSessionStore({ file, safeStorage, log = () => {} }) {
+/** Single-account token store (legacy session.json, migration). */
+export function createSecureSessionStore({ file, safeStorage, log = () => {}, lang = 'ru' }) {
   return {
     encryptionAvailable: () => encryptionAvailable(safeStorage),
 
     async loadSession() {
-      const session = await readSecureJson(file, safeStorage, log);
+      const session = await readSecureJson(file, safeStorage, log, lang);
       return session?.refreshToken ? session : null;
     },
 
     async saveSession(session) {
-      await writeSecureJson(file, session, safeStorage, log);
+      await writeSecureJson(file, session, safeStorage, log, lang);
     },
 
     async clearSession() {

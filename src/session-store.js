@@ -7,12 +7,12 @@ export const dataDir = path.join(projectRoot, 'data');
 const sessionFile = path.join(dataDir, 'session.json');
 
 /**
- * Локальное хранение refresh token.
+ * Local refresh-token storage.
  *
- * ВНИМАНИЕ: в прототипе токен лежит в обычном JSON. Это равносильно
- * залогиненной сессии Steam: папку data/ нельзя никому отправлять
- * и нельзя коммитить в git. В Electron-версии сюда встанет шифрование
- * средствами ОС (safeStorage / DPAPI).
+ * WARNING: in the CLI the token sits in plain JSON. That equals a
+ * logged-in Steam session: never send the data/ folder to anyone
+ * and never commit it to git. The Electron build encrypts it
+ * with OS facilities (safeStorage / DPAPI).
  */
 export async function loadSession() {
   try {

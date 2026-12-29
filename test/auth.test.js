@@ -9,18 +9,18 @@ import {
   WebSocketCMTransport,
 } from '../src/auth.js';
 
-test('_disconnectIfApplicable не падает, когда сокет уже закрыт (баг steam-session)', () => {
+test('_disconnectIfApplicable does not crash on a closed socket (steam-session bug)', () => {
   const transport = Object.create(WebSocketCMTransport.prototype);
   transport._websocket = null;
   assert.doesNotThrow(() => transport._disconnectIfApplicable());
 });
 
-test('createLoginSession ставит loginTimeout 3 минуты, а не дефолтные 30 секунд', () => {
+test('createLoginSession sets loginTimeout to 3 minutes, not the 30s default', () => {
   const session = createLoginSession();
   assert.equal(session.loginTimeout, 180_000);
 });
 
-test('saveQrPng пишет настоящий PNG-файл', async () => {
+test('saveQrPng writes a real PNG file', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'scf-qr-'));
   const file = path.join(dir, 'qr-login.png');
   await saveQrPng('https://s.team/q/test-challenge', file);

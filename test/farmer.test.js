@@ -47,11 +47,11 @@ const game = (appid, dropsRemaining) => ({
   appid, name: `Game ${appid}`, dropsRemaining, playtimeHours: 5,
 });
 
-test('ядро: фарм по одной, выпадение, автопереход и конец очереди', async () => {
+test('core: one game at a time, drop, auto-advance, queue end', async () => {
   const queues = [
     [game(1, 1), game(2, 1)],
-    [game(2, 1)],          // карточка из игры 1 выпала
-    [],                    // карточка из игры 2 выпала
+    [game(2, 1)],          // card from game 1 dropped
+    [],                    // card from game 2 dropped
   ];
   let calls = 0;
   const client = new FakeClient();
@@ -73,10 +73,10 @@ test('ядро: фарм по одной, выпадение, автоперех
   assert.deepEqual(drops, [1, 2]);
   assert.equal(done, true);
   assert.equal(farmer.status, 'done');
-  // Игры запускались строго по одной, в конце — снятие игры.
+  // Games ran strictly one at a time, cleared at the end.
   assert.deepEqual(client.played.filter((a) => a !== undefined), [1, 2, []]);
   assert.equal(client.persona, SteamUser.EPersonaState.Invisible);
-  // Таймер текущей игры: старт и последний дроп отдаются в state.
+  // Current-game timer: start and last drop are exposed in state.
   const farming = snapshots.filter((st) => st.status === 'farming');
   assert.ok(farming.length >= 2);
   assert.ok(farming.every((st) => st.currentGameSince > 0));
@@ -84,7 +84,7 @@ test('ядро: фарм по одной, выпадение, автоперех
   assert.ok(afterDrop.lastDropAt >= afterDrop.currentGameSince);
 });
 
-test('ядро: мёртвый сохранённый токен ведёт к входу по QR', async () => {
+test('core: dead saved token leads to QR sign-in', async () => {
   const store = memoryStore({ refreshToken: 'dead', accountName: 'tester' });
   const clients = [new FakeClient({ failFirstLogOn: true }), new FakeClient()];
   let qrShown = null;
@@ -107,7 +107,7 @@ test('ядро: мёртвый сохранённый токен ведёт к �
   assert.equal(farmer.status, 'done');
 });
 
-test('ядро: пауза при игре с другого устройства и стоп', async () => {
+test('core: pause while playing elsewhere, and stop', async () => {
   const client = new FakeClient();
   const farmer = new SteamCardFarmer({
     sessionStore: memoryStore({ refreshToken: 'tok', accountName: 'tester' }),
@@ -133,7 +133,7 @@ test('ядро: пауза при игре с другого устройств�
   assert.deepEqual(client.played.at(-1), []);
 });
 
-test('ядро: logout удаляет токен', async () => {
+test('core: logout deletes the token', async () => {
   const store = memoryStore({ refreshToken: 'tok', accountName: 'tester' });
   const farmer = new SteamCardFarmer({
     sessionStore: store,

@@ -3,20 +3,21 @@ import SteamUser from 'steam-user';
 import { qrLogin } from './auth.js';
 import { fetchBadgeQueue } from './badges.js';
 import * as defaultSessionStore from './session-store.js';
+import { normalizeLang, t } from './i18n.js';
 
 /**
- * Переиспользуемое ядро фармера: одна логика для CLI и Electron.
+ * Reusable farmer core: one logic for CLI and Electron.
  *
- * События:
- *   'log'         (message) — строка лога без времени
- *   'state'       (state)   — снимок состояния для UI
- *   'qr'          (url)     — новый QR challenge URL для входа
- *   'qrScanned'   ()        — QR отсканировали, ждём подтверждение
+ * Events:
+ *   'log'         (message) — log line without timestamp
+ *   'state'       (state)   — state snapshot for the UI
+ *   'qr'          (url)     — new QR challenge URL for sign-in
+ *   'qrScanned'   ()        — QR scanned, waiting for confirmation
  *   'cardDropped' ({game, remaining})
  *   'queueDone'   ()
  *
- * Игры фармятся строго по одной: при нескольких играх одновременно
- * Steam почти не даёт карточки, параллельный фарм только вредит.
+ * Games farm strictly one at a time: with several at once
+ * Steam barely drops cards then; parallel farming only hurts.
  */
 export class SteamCardFarmer extends EventEmitter {
   constructor({
@@ -28,6 +29,7 @@ export class SteamCardFarmer extends EventEmitter {
     qrLoginFn = qrLogin,
     fetchQueueFn = fetchBadgeQueue,
     qrHooks = {},
+    lang = 'ru',
   } = {}) {
     super();
     this.sessionStore = sessionStore;
@@ -38,13 +40,14 @@ export class SteamCardFarmer extends EventEmitter {
     this.qrLoginFn = qrLoginFn;
     this.fetchQueueFn = fetchQueueFn;
     this.qrHooks = qrHooks;
+    this.lang = normalizeLang(lang);
 
     this.status = 'idle'; // idle|qr|connecting|farming|paused|stopped|done|error
     this.accountName = null;
     this.queue = [];
     this.currentGame = null;
-    this.currentGameSince = null; // когда начали фармить текущую игру (ms)
-    this.lastDropAt = null; // последний дроп в текущей игре (ms)
+    this.currentGameSince = null; // when farming of the current game started (ms)
+    this.lastDropAt = null; // last drop in the current game (ms)
     this.blocked = false;
     this.error = null;
 
@@ -88,15 +91,24 @@ export class SteamCardFarmer extends EventEmitter {
     this.emit('log', message);
   }
 
+  /** Switch the language of future log lines (UI language toggle). */
+  setLanguage(lang) {
+    this.lang = normalizeLang(lang);
+  }
+
+  #t(key, params) {
+    return t(this.lang, key, params);
+  }
+
   async #getSession() {
     const saved = await this.sessionStore.loadSession();
     if (saved) {
-      this.log(`Нашёл сохранённый вход${saved.accountName ? ` (${saved.accountName})` : ''}.`);
+      this.log(this.#t('savedLoginFound', { who: saved.accountName ? ` (${saved.accountName})` : '' }));
       return { session: saved, fromDisk: true };
     }
     const session = await this.#qrLogin();
     await this.sessionStore.saveSession(session);
-    this.log(`Вход выполнен: ${session.accountName}. Токен сохранён.`);
+    this.log(this.#t('loginDone', { name: session.accountName }));
     return { session, fromDisk: false };
   }
 
@@ -104,6 +116,7 @@ export class SteamCardFarmer extends EventEmitter {
     this.#setStatus('qr');
     return this.qrLoginFn((message) => this.log(message), 5, {
       ...this.qrHooks,
+      lang: this.lang,
       onQr: async (url) => {
         this.emit('qr', url);
         await this.qrHooks.onQr?.(url);
@@ -120,7 +133,7 @@ export class SteamCardFarmer extends EventEmitter {
       if (this.sessionData) {
         this.sessionData = { ...this.sessionData, refreshToken };
         await this.sessionStore.saveSession(this.sessionData).catch(() => {});
-        this.log('Steam выдал обновлённый токен, сохранил его.');
+        this.log(this.#t('tokenRenewed'));
       }
     });
 
@@ -131,14 +144,11 @@ export class SteamCardFarmer extends EventEmitter {
     client.on('playingState', (blocked, playingApp) => {
       this.blocked = blocked;
       if (blocked) {
-        this.log(
-          `Аккаунт уже играет в другую игру (AppID ${playingApp}) с другого входа. ` +
-            'Фарм на паузе, твою игру не трогаю.',
-        );
+        this.log(this.#t('blockedPlaying', { appid: playingApp }));
         if (this.status === 'farming') this.#setStatus('paused');
         else this.#emitState();
       } else if (this.connected && this.currentGame && !this.stopping) {
-        this.log(`Пауза снята, продолжаю фарм: ${this.currentGame.name}.`);
+        this.log(this.#t('resumedFarming', { game: this.currentGame.name }));
         client.gamesPlayed(this.currentGame.appid);
         this.#setStatus('farming');
       } else {
@@ -146,27 +156,27 @@ export class SteamCardFarmer extends EventEmitter {
       }
     });
 
-    // Постоянный обработчик: без него фатальная ошибка Steam уронит процесс.
+    // Permanent handler: without it a fatal Steam error crashes the process.
     client.on('error', (err) => {
       if (this.connected && !this.stopping) {
-        this.log(`Ошибка соединения со Steam: ${err.message}`);
+        this.log(this.#t('steamConnError', { message: err.message }));
       }
     });
 
     client.on('disconnected', (eresult, message) => {
       if (!this.stopping) {
-        this.log(`Соединение со Steam потеряно (${message ?? eresult}). Переподключаюсь…`);
+        this.log(this.#t('steamConnLost', { message: message ?? eresult }));
       }
     });
 
-    // После переподключения steam-user сам входит заново; возвращаем игру и куки.
+    // After reconnect steam-user logs in again itself; restore game and cookies.
     client.on('loggedOn', () => {
       if (!this.connected || this.stopping) return;
       client.setPersona(SteamUser.EPersonaState.Invisible);
       client.webLogOn();
       if (this.currentGame && !this.blocked) {
         client.gamesPlayed(this.currentGame.appid);
-        this.log(`Переподключился, фарм продолжен: ${this.currentGame.name}.`);
+        this.log(this.#t('reconnected', { game: this.currentGame.name }));
       }
     });
   }
@@ -175,7 +185,7 @@ export class SteamCardFarmer extends EventEmitter {
     return new Promise((resolve, reject) => {
       let loggedOn = false;
       const timeout = setTimeout(
-        () => reject(new Error('Steam не ответил за 60 секунд. Проверь интернет и запусти ещё раз.')),
+        () => reject(new Error(this.#t('steamNoAnswer'))),
         60_000,
       );
       const cleanup = () => {
@@ -228,7 +238,7 @@ export class SteamCardFarmer extends EventEmitter {
     } catch (err) {
       const tokenDead = [5, 15, 27].includes(err.eresult); // InvalidPassword / AccessDenied / Expired
       if (!fromDisk || !tokenDead) throw err;
-      this.log('Сохранённый токен больше не работает. Зайдём по QR заново.');
+      this.log(this.#t('tokenDead'));
       await this.sessionStore.clearSession();
       session = await this.#qrLogin();
       this.sessionData = session;
@@ -239,10 +249,7 @@ export class SteamCardFarmer extends EventEmitter {
     }
 
     this.accountName = this.client.accountInfo?.name ?? this.accountName;
-    this.log(
-      `Подключён к Steam${this.accountName ? ` как ${this.accountName}` : ''}. ` +
-        'Статус: невидимка.',
-    );
+    this.log(this.#t('connectedAs', { who: this.accountName ? ` (${this.accountName})` : '' }));
     this.#emitState();
   }
 
@@ -262,12 +269,14 @@ export class SteamCardFarmer extends EventEmitter {
     try {
       queue = await this.fetchQueueFn(this.cookies, {
         log: (message) => this.log(message),
+        lang: this.lang,
       });
     } catch (err) {
-      this.log(`Не удалось прочитать значки (${err.message}). Обновляю веб-сессию и пробую ещё раз…`);
+      this.log(this.#t('badgesReadFailed', { message: err.message }));
       await this.#refreshCookies();
       queue = await this.fetchQueueFn(this.cookies, {
         log: (message) => this.log(message),
+        lang: this.lang,
       });
     }
     return queue.filter((game) => !this.blacklist.has(game.appid));
@@ -275,13 +284,13 @@ export class SteamCardFarmer extends EventEmitter {
 
   #printQueue(queue) {
     if (queue.length === 0) {
-      this.log('Очередь пуста: игр с оставшимися карточками нет.');
+      this.log(this.#t('queueEmpty'));
       return;
     }
     const total = queue.reduce((sum, game) => sum + game.dropsRemaining, 0);
-    this.log(`Игр в очереди: ${queue.length}, карточек осталось всего: ${total}`);
+    this.log(this.#t('queueSummary', { games: queue.length, cards: total }));
     for (const game of queue) {
-      this.log(`  ${game.name} (AppID ${game.appid}) — осталось карточек: ${game.dropsRemaining}`);
+      this.log(this.#t('queueLine', { game: game.name, appid: game.appid, remaining: game.dropsRemaining }));
     }
   }
 
@@ -315,13 +324,13 @@ export class SteamCardFarmer extends EventEmitter {
       if (!this.currentGame) {
         this.currentGameSince = null;
         this.lastDropAt = null;
-        this.log('Все карточки выбиты. Фармить больше нечего.');
+        this.log(this.#t('allDoneLog'));
         this.#setStatus('done');
         this.emit('queueDone');
         return;
       }
       if (this.currentGame.dropsRemaining === 0) {
-        this.log(`У игры ${this.currentGame.name} карточек не осталось.`);
+        this.log(this.#t('gameNoCards', { game: this.currentGame.name }));
         this.#setStatus('done');
         this.emit('queueDone');
         return;
@@ -336,13 +345,14 @@ export class SteamCardFarmer extends EventEmitter {
         this.client.gamesPlayed(this.currentGame.appid);
       }
       this.#setStatus(this.blocked ? 'paused' : 'farming');
-      this.log(
-        `Фармлю: ${this.currentGame.name} (AppID ${this.currentGame.appid})` +
-          (this.currentGame.dropsRemaining != null
-            ? `, осталось карточек: ${this.currentGame.dropsRemaining}`
-            : '') +
-          `. Проверка каждые ${Math.max(1, Math.round(this.checkIntervalMs / 60_000))} мин.`,
-      );
+      this.log(this.#t('farmingGame', {
+        game: this.currentGame.name,
+        appid: this.currentGame.appid,
+        cards: this.currentGame.dropsRemaining != null
+          ? this.#t('farmingCardsLeft', { remaining: this.currentGame.dropsRemaining })
+          : '',
+        minutes: Math.max(1, Math.round(this.checkIntervalMs / 60_000)),
+      }));
 
       await this.#sleep(this.checkIntervalMs);
       if (this.stopping) return;
@@ -353,12 +363,9 @@ export class SteamCardFarmer extends EventEmitter {
         failures = 0;
       } catch (err) {
         failures += 1;
-        this.log(`Проверка значков не удалась (${err.message}). Попытка ${failures} из 3.`);
+        this.log(this.#t('badgeCheckFailed', { message: err.message, attempt: failures }));
         if (failures >= 3) {
-          throw new Error(
-            'Три раза подряд не удалось прочитать значки. ' +
-              'Выйди из аккаунта и зайди по QR заново.',
-          );
+          throw new Error(this.#t('badgeCheckGaveUp'));
         }
         continue;
       }
@@ -368,10 +375,10 @@ export class SteamCardFarmer extends EventEmitter {
       const after = updated?.dropsRemaining ?? 0;
       if (before != null && after < before) {
         this.lastDropAt = Date.now();
-        this.log(`Выпала карточка из ${this.currentGame.name}! Осталось: ${after}.`);
+        this.log(this.#t('cardDroppedLog', { game: this.currentGame.name, remaining: after }));
         this.emit('cardDropped', { game: this.currentGame, remaining: after });
       } else {
-        this.log(`Проверка: ${this.currentGame.name}, осталось карточек: ${after}.`);
+        this.log(this.#t('checkLog', { game: this.currentGame.name, remaining: after }));
       }
       queue = nextQueue;
       this.queue = queue;
@@ -379,7 +386,7 @@ export class SteamCardFarmer extends EventEmitter {
     }
   }
 
-  /** Запуск: вход, очередь и фарм до остановки/конца очереди. */
+  /** Start: sign in, load the queue, farm until stopped/done. */
   start({ listOnly = false } = {}) {
     if (this.running) return this.running;
     this.currentGameSince = null;
@@ -415,15 +422,15 @@ export class SteamCardFarmer extends EventEmitter {
       this.client?.gamesPlayed([]);
       this.client?.logOff();
     } catch {
-      // Соединения могло уже не быть — это нормально при остановке.
+      // The connection may already be gone — normal when stopping.
     }
   }
 
-  /** Корректная остановка: снять игру, выйти из Steam, разбудить цикл. */
+  /** Clean stop: clear the game, log off Steam, wake the loop. */
   stop() {
     if (this.stopping) return;
     this.stopping = true;
-    this.log('Останавливаю фарм…');
+    this.log(this.#t('stopping'));
     this.wakeUp?.();
     this.#disconnect();
     if (this.status === 'farming' || this.status === 'paused') {
@@ -431,10 +438,10 @@ export class SteamCardFarmer extends EventEmitter {
     }
   }
 
-  /** Выход из аккаунта: остановить фарм и удалить сохранённый токен. */
+  /** Sign out: stop farming and delete the saved token. */
   async logout() {
     this.stop();
-    // Даём циклу завершиться, чтобы он не сохранил токен обратно.
+    // Let the loop finish so it does not save the token back.
     await this.running?.catch(() => {});
     await this.sessionStore.clearSession();
     this.sessionData = null;
@@ -447,6 +454,6 @@ export class SteamCardFarmer extends EventEmitter {
     this.error = null;
     this.stopping = false;
     this.#setStatus('idle');
-    this.log('Сохранённый токен удалён. Следующий запуск попросит вход по QR.');
+    this.log(this.#t('tokenDeleted'));
   }
 }

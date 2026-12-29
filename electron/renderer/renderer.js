@@ -3,58 +3,105 @@ let state = null;
 let logLines = [];
 let logOpen = false;
 
+// Strings come from the main process (src/i18n.js) inside the state,
+// so the renderer and the core always speak the same language.
+const S = () => state?.strings ?? {};
+const t = (key, params = {}) => {
+  const template = S()[key] ?? key;
+  if (typeof template !== 'string') return template;
+  return template.replace(/\{(\w+)\}/g, (_, name) =>
+    params[name] === undefined ? `{${name}}` : String(params[name]));
+};
+const plural = (n, forms) => {
+  if (!forms) return '';
+  if (state?.lang !== 'ru') return n === 1 ? forms[0] : forms[1];
+  const mod10 = n % 10, mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+  return forms[2];
+};
+const cardsWord = (n) => plural(n, S().cardsForms);
+const gamesWord = (n) => plural(n, S().gamesForms);
+const minutesWord = (n) => plural(n, S().minutesForms);
+
 const cover = (appid) =>
   `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/capsule_231x87.jpg`;
 const esc = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
-const plural = (n, forms) => {
-  const mod10 = n % 10, mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return forms[0];
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
-  return forms[2];
-};
-const cardsWord = (n) => plural(n, ['карточка', 'карточки', 'карточек']);
-const gamesWord = (n) => plural(n, ['игра', 'игры', 'игр']);
 
 function estimate(totalCards) {
   if (!totalCards) return '—';
   const hours = (totalCards * 30) / 60;
-  if (hours < 1) return '~30 мин';
-  return `~${hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ч`;
+  if (hours < 1) return t('approxMin');
+  return t('approxHours', {
+    h: hours.toLocaleString(state?.lang === 'ru' ? 'ru-RU' : 'en-US', {
+      maximumFractionDigits: 1,
+    }),
+  });
 }
 
-const minutesWord = (n) => plural(n, ['минута', 'минуты', 'минут']);
-
-// Живой таймер текущей игры. Оценка следующей карточки: ~30 мин от
-// старта игры или от последнего дропа, что позже. Это оценка, не обещание.
+// Next-card estimate: ~30 min from game start or the last drop,
+// whichever is later. An estimate, not a promise.
+const DROP_ESTIMATE_MS = 30 * 60_000;
+function dropProgress(now = Date.now()) {
+  if (!state?.currentGameSince) return null;
+  const base = Math.max(state.currentGameSince, state.lastDropAt ?? 0);
+  const leftMs = base + DROP_ESTIMATE_MS - now;
+  return {
+    fraction: Math.min(1, Math.max(0, 1 - leftMs / DROP_ESTIMATE_MS)),
+    leftMin: Math.ceil(leftMs / 60_000),
+    overdue: leftMs <= 0,
+  };
+}
+function elapsedClock(now = Date.now()) {
+  if (!state?.currentGameSince) return null;
+  const totalSec = Math.max(0, Math.floor((now - state.currentGameSince) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`;
+}
 function timerText(now = Date.now()) {
-  if (!state?.currentGameSince) return 'Проверка выпадений каждые 5 минут';
+  if (!state?.currentGameSince) return t('checkEvery');
   const elapsedMs = Math.max(0, now - state.currentGameSince);
   const totalMin = Math.floor(elapsedMs / 60_000);
   const farmed = totalMin >= 60
-    ? `${Math.floor(totalMin / 60)} ч ${String(totalMin % 60).padStart(2, '0')} мин`
+    ? `${Math.floor(totalMin / 60)} ${t('hoursShort')} ${String(totalMin % 60).padStart(2, '0')} ${t('minutesShort')}`
     : totalMin >= 1
-      ? `${totalMin} мин`
-      : `${Math.floor(elapsedMs / 1000)} с`;
-  const base = Math.max(state.currentGameSince, state.lastDropAt ?? 0);
-  const leftMs = base + 30 * 60_000 - now;
-  const next = leftMs <= 0
-    ? 'следующая карточка скоро'
-    : `следующая карточка ~через ${Math.ceil(leftMs / 60_000)} ${minutesWord(Math.ceil(leftMs / 60_000))}`;
-  return `фармится ${farmed} · ${next}`;
+      ? `${totalMin} ${t('minutesShort')}`
+      : `${Math.floor(elapsedMs / 1000)} ${t('secondsShort')}`;
+  const progress = dropProgress(now);
+  const next = progress.overdue
+    ? t('nextCardSoonLong')
+    : t('nextCardInLong', { n: progress.leftMin, word: minutesWord(progress.leftMin) });
+  return `${t('farmingFor', { time: farmed })} · ${next}`;
 }
 
-const STATUS = {
-  idle: ['Остановлен', 'off'],
-  qr: ['Жду вход по QR', 'warn'],
-  connecting: ['Подключаюсь…', 'warn'],
-  farming: ['Фарм идёт', ''],
-  paused: ['Пауза: ты играешь', 'warn'],
-  stopped: ['Остановлен', 'off'],
-  done: ['Всё выбито', ''],
-  error: ['Ошибка', 'warn'],
+// Status without a pill: text in the account line, colour of the
+// progress hairline under the header. Farming needs no label at all —
+// the moving line and the clock say it.
+const STATUS_LINE = {
+  paused: 'statusPaused',
+  connecting: 'statusConnecting',
+  qr: 'statusQr',
+  done: 'statusDone',
+  error: 'statusError',
+  stopped: 'statusStopped',
+  idle: 'statusStopped',
+};
+const DOT_CLASS = {
+  farming: '',
+  paused: 'warn',
+  connecting: 'warn',
+  qr: 'warn',
+  done: '',
+  error: 'warn',
+  stopped: 'off',
+  idle: 'off',
 };
 
 const LOGO = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="13" height="15" rx="2.5" transform="rotate(-8 9 13)"/><path d="M16 4l5 2-4 12"/></svg>`;
@@ -62,9 +109,9 @@ const LOGO = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke
 function metricsHtml() {
   if (!state.queue.length) return '';
   return `<div class="metrics">
-    <span><b>${state.queue.length}</b> ${gamesWord(state.queue.length)} в очереди</span><i></i>
-    <span><b>${state.totalCards}</b> ${cardsWord(state.totalCards)} осталось</span><i></i>
-    <span><b>${estimate(state.totalCards)}</b> примерно до конца</span>
+    <span><b>${state.queue.length}</b> ${t('gamesInQueue', { word: gamesWord(state.queue.length) })}</span><i></i>
+    <span><b>${state.totalCards}</b> ${t('cardsLeft', { word: cardsWord(state.totalCards) })}</span><i></i>
+    <span><b>${estimate(state.totalCards)}</b> ${t('approxToEnd')}</span>
   </div>`;
 }
 
@@ -80,23 +127,23 @@ function queueHtml(games) {
       <span class="type">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</span>
     </div>`).join('') +
     (rest > 0
-      ? `<div class="row more"><span class="meta">и ещё ${rest} ${gamesWord(rest)} в очереди</span></div>`
+      ? `<div class="row more"><span class="meta">${t('andMoreGames', { n: rest, word: gamesWord(rest) })}</span></div>`
       : '');
 }
 
 function currentHtml(current, paused) {
   return `
-    <div class="sec">Сейчас фармится</div>
+    <div class="sec">${t('nowFarming')}</div>
     <div class="row selected">
       <span class="icon big"><img src="${cover(current.appid)}" alt="" width="96" height="45" decoding="async"></span>
       <span class="grow">
         <span class="name">${esc(current.name)}</span>
         <span class="sub">${paused
-          ? 'Пауза: аккаунт играет с другого устройства'
+          ? t('pausedOtherDevice')
           : `<span id="farmTimer">${timerText()}</span>`}</span>
         <span class="dots">${'<i></i>'.repeat(Math.max(0, current.dropsRemaining ?? 0))}</span>
       </span>
-      <button class="glassbtn danger" id="toggle">Стоп</button>
+      <button class="glassbtn danger" id="toggle">${t('stop')}</button>
     </div>`;
 }
 
@@ -106,14 +153,14 @@ function updateHtml() {
   if (update.status === 'downloading') {
     return `<div class="updatebanner">
       <span class="dot warn"></span>
-      <span>Скачиваю обновление ${esc(update.version)}… ${update.percent ?? 0}%</span>
+      <span>${t('updateDownloading', { version: esc(update.version), percent: update.percent ?? 0 })}</span>
     </div>`;
   }
   if (update.status === 'downloaded') {
     return `<div class="updatebanner ready">
       <span class="dot"></span>
-      <span>Доступно обновление ${esc(update.version)}</span>
-      <button class="glassbtn go" id="installUpdate">Перезапустить</button>
+      <span>${t('updateAvailable', { version: esc(update.version) })}</span>
+      <button class="glassbtn go" id="installUpdate">${t('restart')}</button>
     </div>`;
   }
   return '';
@@ -121,76 +168,99 @@ function updateHtml() {
 
 function accountsHtml() {
   const pills = (state.accounts ?? []).map((account) => {
-    const [, cls] = STATUS[account.status] ?? ['', 'off'];
-    const name = account.accountName ?? (account.pending ? 'Новый аккаунт' : account.id);
+    const cls = DOT_CLASS[account.status] ?? 'off';
+    const name = account.accountName ?? (account.pending ? t('newAccount') : account.id);
     const game = account.currentGame && ['farming', 'paused'].includes(account.status)
-      ? ` · ${account.currentGame.name}` : '';
+      ? account.currentGame.name : '';
     return `<span class="accpill ${account.id === state.selectedId ? 'sel' : ''}">
-      <button class="accmain" data-acc="${esc(account.id)}" title="${esc(name)}${esc(game)}">
+      <button class="accmain" data-acc="${esc(account.id)}" title="${esc(name)}${game ? ` · ${esc(game)}` : ''}">
         <span class="dot ${cls}"></span><span class="accname">${esc(name)}</span>
-        ${game ? `<span class="accgame">${esc(game.slice(3))}</span>` : ''}
+        ${game ? `<span class="accgame">${esc(game)}</span>` : ''}
       </button>
-      <button class="accx" data-remove="${esc(account.id)}" title="Удалить аккаунт" aria-label="Удалить аккаунт ${esc(name)}">×</button>
+      <button class="accx" data-remove="${esc(account.id)}" title="${t('removeAccount')}" aria-label="${t('removeAccountNamed', { name: esc(name) })}">×</button>
     </span>`;
   }).join('');
   return `<div class="accounts">${pills}
-    <button class="accpill add" id="addAccount" title="Добавить аккаунт по QR">+ Добавить аккаунт</button>
+    <button class="accpill add" id="addAccount" title="${t('addAccountTitle')}">${t('addAccount')}</button>
   </div>`;
+}
+
+// Header right side while farming: mono clock + next-card estimate.
+// Other states show nothing there; the account line carries the status.
+function headerClockHtml() {
+  if (state.status !== 'farming' || !state.currentGameSince) return '';
+  const progress = dropProgress();
+  return `<span class="clock">
+    <b id="farmClock">${elapsedClock()}</b>
+    <span id="farmNext">${progress.overdue ? t('nextCardSoon') : t('nextCardIn', { n: progress.leftMin })}</span>
+  </span>`;
+}
+function progressLineHtml() {
+  if (state.status === 'farming' && state.currentGameSince) {
+    const pct = Math.round(dropProgress().fraction * 1000) / 10;
+    return `<div class="progress"><i id="farmProgress" style="width:${pct}%"></i></div>`;
+  }
+  const cls = { paused: 'warn', connecting: 'warn', qr: 'warn', error: 'err', done: 'done' }[state.status];
+  return cls ? `<div class="progress ${cls}"><i style="width:100%"></i></div>` : '';
 }
 
 function render() {
   if (!state) {
-    app.innerHTML = '<div class="glass"><div class="empty">Загружаюсь…</div></div>';
+    app.innerHTML = '<div class="glass"><div class="empty">…</div></div>';
     return;
   }
-  const [statusText, statusClass] = STATUS[state.status] ?? [state.status, 'off'];
   const running = ['qr', 'connecting', 'farming', 'paused'].includes(state.status);
   const current = state.currentGame;
   const rest = state.queue.filter((game) => game.appid !== current?.appid);
   const query = current && (state.status === 'farming' || state.status === 'paused')
     ? current.name
     : state.status === 'qr'
-      ? 'Вход по QR-коду'
+      ? t('qrTitle')
       : 'Steam Card Farmer';
+  const statusKey = STATUS_LINE[state.status];
+  const accountLine = [
+    state.accountName ? esc(state.accountName) : t('localApp'),
+    t('invisible'),
+    ...(statusKey ? [t(statusKey)] : []),
+  ].join(' · ');
 
   let body = '';
   if (state.status === 'qr') {
     body = `
       <div class="qr">
         <div class="qrbox">${state.qrDataUrl
-          ? `<img src="${state.qrDataUrl}" alt="QR-код входа Steam">`
-          : '<div><div class="spinner"></div><div class="qrwait">Генерирую QR-код…</div></div>'}</div>
-        <h3>${state.qrScanned ? 'Подтверди вход в приложении Steam' : 'Сканируй код приложением Steam'}</h3>
-        <p>Мобильное приложение Steam → значок щита Steam Guard → сканировать QR-код.
-        Пароль в программу не попадает, код обновляется сам, если истечёт.</p>
+          ? `<img src="${state.qrDataUrl}" alt="${t('qrAlt')}">`
+          : `<div><div class="spinner"></div><div class="qrwait">${t('qrGenerating')}</div></div>`}</div>
+        <h3>${state.qrScanned ? t('qrConfirm') : t('qrScan')}</h3>
+        <p>${t('qrHint')}</p>
         <div class="scanstate ${state.qrScanned ? 'ok' : ''}"><span class="dot"></span>${
-          state.qrScanned ? 'Код отсканирован, жду подтверждения' : 'Жду сканирования'}</div>
+          state.qrScanned ? t('qrScannedWait') : t('qrWaitScan')}</div>
       </div>
       ${metricsHtml()}`;
   } else if (current && (state.status === 'farming' || state.status === 'paused')) {
     body = `${metricsHtml()}
       ${currentHtml(current, state.status === 'paused')}
-      ${rest.length ? `<div class="sec">Далее в очереди</div>` + queueHtml(rest) : ''}`;
+      ${rest.length ? `<div class="sec">${t('nextInQueue')}</div>` + queueHtml(rest) : ''}`;
   } else if (state.status === 'done') {
     body = `${metricsHtml()}
-      <div class="sec">Очередь</div>
+      <div class="sec">${t('queue')}</div>
       <div class="row selected"><span class="grow">
-        <span class="name">Все карточки выбиты</span>
-        <span class="sub">Очередь пуста. Новые игры появятся здесь после следующего запуска.</span>
-      </span><button class="glassbtn go" id="toggle">Проверить ещё раз</button></div>`;
+        <span class="name">${t('allCardsDone')}</span>
+        <span class="sub">${t('queueEmptyHint')}</span>
+      </span><button class="glassbtn go" id="toggle">${t('checkAgain')}</button></div>`;
   } else if (state.status === 'connecting') {
     body = `${metricsHtml()}
-      <div class="empty"><div class="spinner"></div><b>Подключаюсь к Steam</b>
-      <span>Читаю страницу значков и собираю очередь…</span></div>
-      ${state.queue.length ? `<div class="sec">Очередь</div>` + queueHtml(state.queue) : ''}`;
+      <div class="empty"><div class="spinner"></div><b>${t('connectingTitle')}</b>
+      <span>${t('connectingHint')}</span></div>
+      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}`;
   } else {
     body = `${metricsHtml()}
-      <div class="sec">${state.status === 'error' ? 'Ошибка' : 'Фарм остановлен'}</div>
+      <div class="sec">${state.status === 'error' ? t('errorTitle') : t('stoppedTitle')}</div>
       <div class="row selected"><span class="grow">
-        <span class="name">${state.status === 'error' ? 'Что-то пошло не так' : 'Готов продолжить'}</span>
-        <span class="sub">${esc(state.error ?? 'Фарм продолжится с того же места.')}</span>
-      </span><button class="glassbtn go" id="toggle">Фармить</button></div>
-      ${state.queue.length ? `<div class="sec">Очередь</div>` + queueHtml(state.queue) : ''}`;
+        <span class="name">${state.status === 'error' ? t('somethingWrong') : t('readyToContinue')}</span>
+        <span class="sub">${esc(state.error ?? t('resumeHint'))}</span>
+      </span><button class="glassbtn go" id="toggle">${t('farm')}</button></div>
+      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}`;
   }
 
   app.innerHTML = `
@@ -199,32 +269,34 @@ function render() {
     <header class="cmd">
       <span class="logo">${LOGO}</span>
       <span class="query">${esc(query)}<span class="caret"></span></span>
-      <span class="pill ${statusClass}"><span class="dot"></span>${statusText}</span>
+      ${headerClockHtml()}
       <span class="winbtns">
-        <button id="winMin" title="Свернуть" aria-label="Свернуть"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
-        <button id="winClose" title="Закрыть в трей" aria-label="Закрыть в трей"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="winMin" title="${t('minimize')}" aria-label="${t('minimize')}"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="winClose" title="${t('closeToTray')}" aria-label="${t('closeToTray')}"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
       </span>
     </header>
-    <div class="account">${state.accountName
-      ? `${esc(state.accountName)} · невидимка`
-      : 'локальное приложение · невидимка'}</div>
+    ${progressLineHtml()}
+    <div class="account">${accountLine}</div>
     ${accountsHtml()}
     ${updateHtml()}
-    ${state.encryptionAvailable ? '' : `<div class="banner">Шифрование токенов средствами Windows (safeStorage/DPAPI) недоступно на этой системе — токены будут сохранены без шифрования. Не передавай файлы приложения другим людям.</div>`}
+    ${state.encryptionAvailable ? '' : `<div class="banner">${t('encryptionWarning')}</div>`}
     <main>${body}</main>
     <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>
     <footer class="foot">
       <span class="logo small">${LOGO}</span>
       <span class="ver">Steam Card Farmer · v${esc(state.version ?? '')}</span>
       <span class="spacer"></span>
-      <button class="action" id="logBtn">${logOpen ? 'Скрыть лог' : 'Лог'}<kbd>Ctrl</kbd><kbd>L</kbd></button>
-      <button class="action ${state.autostart ? 'on' : ''}" id="autostartBtn" title="Запускать приложение вместе с Windows">Автозапуск<kbd>${state.autostart ? 'вкл' : 'выкл'}</kbd></button>
-      ${state.accountName || running ? '<button class="action" id="logout">Выйти из аккаунта</button>' : ''}
+      <button class="action" id="langBtn" title="${t('languageTitle')}">${state.lang === 'ru' ? 'RU' : 'EN'}<kbd>${state.lang === 'ru' ? 'EN' : 'RU'}</kbd></button>
+      <button class="action" id="logBtn">${logOpen ? t('hideLog') : t('log')}<kbd>Ctrl</kbd><kbd>L</kbd></button>
+      <button class="action ${state.autostart ? 'on' : ''}" id="autostartBtn" title="${t('autostartTitle')}">${t('autostart')}<kbd>${state.autostart ? t('on') : t('off')}</kbd></button>
+      ${state.accountName || running ? `<button class="action" id="logout">${t('logout')}</button>` : ''}
     </footer>
   </div>`;
 
   document.getElementById('toggle')?.addEventListener('click', toggleFarm);
   document.getElementById('logBtn').addEventListener('click', toggleLog);
+  document.getElementById('langBtn').addEventListener('click', () =>
+    window.farmer.setLanguage(state.lang === 'ru' ? 'en' : 'ru'));
   document.getElementById('winMin').addEventListener('click', () => window.farmer.minimize?.());
   document.getElementById('winClose').addEventListener('click', () => window.farmer.close?.());
   document.getElementById('autostartBtn').addEventListener('click', async () => {
@@ -249,8 +321,8 @@ function render() {
 
 function confirmRemove(id) {
   const account = (state.accounts ?? []).find((a) => a.id === id);
-  const name = account?.accountName ?? 'этот аккаунт';
-  if (confirm(`Удалить аккаунт ${name}? Фарм для него остановится, сохранённый токен будет удалён, для входа понадобится QR-код.`)) {
+  const name = account?.accountName ?? t('thisAccount');
+  if (confirm(t('confirmRemove', { name }))) {
     window.farmer.removeAccount(id);
   }
 }
@@ -281,6 +353,8 @@ function normalize(next) {
     ...(next.selected ?? { status: 'idle', queue: [], totalCards: 0 }),
     accounts: next.accounts ?? [],
     selectedId: next.selectedId,
+    lang: next.lang ?? 'en',
+    strings: next.strings ?? {},
     encryptionAvailable: next.encryptionAvailable,
     update: next.update ?? null,
     autostart: next.autostart,
@@ -297,12 +371,24 @@ window.farmer.onState((next) => {
   render();
 });
 
-// Тиканье таймера раз в секунду — только renderer и только пока окно
-// открыто: в трее окно уничтожается, интервала нет, CPU в фоне 0.
+// One-second tick for the clock/progress/timer — renderer only, and only
+// while the window is open: in the tray the window is destroyed, so
+// there is no interval and background CPU stays at zero.
 setInterval(() => {
-  if (document.visibilityState !== 'visible') return;
-  const el = document.getElementById('farmTimer');
-  if (el) el.textContent = timerText();
+  if (document.visibilityState !== 'visible' || !state) return;
+  const timer = document.getElementById('farmTimer');
+  if (timer) timer.textContent = timerText();
+  const clock = document.getElementById('farmClock');
+  if (clock) clock.textContent = elapsedClock();
+  const progress = dropProgress();
+  const bar = document.getElementById('farmProgress');
+  if (bar && progress) bar.style.width = `${Math.round(progress.fraction * 1000) / 10}%`;
+  const next = document.getElementById('farmNext');
+  if (next && progress) {
+    next.textContent = progress.overdue
+      ? t('nextCardSoon')
+      : t('nextCardIn', { n: progress.leftMin });
+  }
 }, 1000);
 window.farmer.onLog((line) => {
   logLines.push(line);

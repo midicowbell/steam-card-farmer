@@ -11,14 +11,14 @@ const fakeSafeStorage = {
   decryptString: (buf) => [...buf.toString()].reverse().join(''),
 };
 
-test('secure-session: токен шифруется и читается обратно', async () => {
+test('secure-session: token is encrypted and read back', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'scf-secure-'));
   const file = path.join(dir, 'session.json');
   const store = createSecureSessionStore({ file, safeStorage: fakeSafeStorage });
   await store.saveSession({ refreshToken: 'secret-token', accountName: 'tester' });
 
   const raw = await readFile(file, 'utf8');
-  assert.ok(!raw.includes('secret-token'), 'токен не должен лежать в открытом виде');
+  assert.ok(!raw.includes('secret-token'), 'token must not be stored in plain text');
   assert.equal(JSON.parse(raw).encrypted, true);
   assert.deepEqual(await store.loadSession(), {
     refreshToken: 'secret-token',
@@ -29,7 +29,7 @@ test('secure-session: токен шифруется и читается обра
   assert.equal(await store.loadSession(), null);
 });
 
-test('secure-session: без safeStorage честно помечает encrypted:false', async () => {
+test('secure-session: without safeStorage honestly marks encrypted:false', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'scf-plain-'));
   const file = path.join(dir, 'session.json');
   const warnings = [];

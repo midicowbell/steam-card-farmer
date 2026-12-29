@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildQueue, dedupeGames, fetchBadgeQueue, parseBadgesPage } from '../src/badges.js';
 
-// Упрощённая копия реальной разметки steamcommunity.com/my/badges
+// Simplified copy of real markup from steamcommunity.com/my/badges
 const pageHtml = `
 <div class="badges_sheet">
   <div class="badge_row is_link">
@@ -49,7 +49,7 @@ const pageHtml = `
   </div>
 </div>`;
 
-test('parseBadgesPage достаёт игры, оставшиеся карточки и часы', () => {
+test('parseBadgesPage extracts games, drops remaining and hours', () => {
   const games = parseBadgesPage(pageHtml);
   assert.equal(games.length, 4);
   assert.deepEqual(games[0], {
@@ -63,12 +63,12 @@ test('parseBadgesPage достаёт игры, оставшиеся карточ
   assert.equal(games[3].dropsRemaining, 0);
 });
 
-test('dedupeGames схлопывает обычный и фольгированный значок одной игры', () => {
+test('dedupeGames collapses normal and foil badges of one game', () => {
   const games = dedupeGames(parseBadgesPage(pageHtml));
   assert.equal(games.filter((game) => game.appid === 570).length, 1);
 });
 
-test('buildQueue оставляет только игры с карточками и учитывает чёрный список', () => {
+test('buildQueue keeps only games with cards and honors the blacklist', () => {
   const queue = buildQueue(parseBadgesPage(pageHtml));
   assert.deepEqual(
     queue.map((game) => game.appid),
@@ -81,7 +81,7 @@ test('buildQueue оставляет только игры с карточкам�
   );
 });
 
-test('fetchBadgeQueue ходит по страницам и останавливается на пустой', async () => {
+test('fetchBadgeQueue walks pages and stops on an empty one', async () => {
   const pages = [pageHtml, '<div class="badges_sheet"></div>'];
   let calls = 0;
   const fetchFn = async () => {
@@ -97,7 +97,7 @@ test('fetchBadgeQueue ходит по страницам и останавлив
   );
 });
 
-test('fetchBadgeQueue ругается на редирект при мёртвой сессии', async () => {
+test('fetchBadgeQueue errors on redirect with a dead session', async () => {
   const fetchFn = async () => ({
     ok: false,
     status: 302,
@@ -110,7 +110,7 @@ test('fetchBadgeQueue ругается на редирект при мёртво
   );
 });
 
-test('fetchBadgeQueue идёт за обычным редиректом /my/badges на профиль', async () => {
+test('fetchBadgeQueue follows the normal /my/badges redirect to the profile', async () => {
   const responses = [
     {
       ok: false,
@@ -146,7 +146,7 @@ test('fetchBadgeQueue идёт за обычным редиректом /my/badg
   );
 });
 
-test('fetchBadgeQueue сохраняет p при редиректе без query и не зацикливается на повторах', async () => {
+test('fetchBadgeQueue preserves p across query-less redirects and does not loop', async () => {
   const urls = [];
   const fetchFn = async (url) => {
     urls.push(url);
@@ -158,12 +158,12 @@ test('fetchBadgeQueue сохраняет p при редиректе без quer
         text: async () => '',
       };
     }
-    // Steam отдаёт одну и ту же страницу на любой p — должны остановиться.
+    // Steam returns the same page for any p — must stop.
     return { ok: true, status: 200, headers: { get: () => null }, text: async () => pageHtml };
   };
   const queue = await fetchBadgeQueue(['steamLoginSecure=abc'], { fetchFn });
-  assert.ok(urls[1].includes('p=1'), `редирект потерял p: ${urls[1]}`);
-  assert.ok(urls[3].includes('p=2'), `вторая страница без p=2: ${urls[3]}`);
+  assert.ok(urls[1].includes('p=1'), `redirect lost p: ${urls[1]}`);
+  assert.ok(urls[3].includes('p=2'), `second page without p=2: ${urls[3]}`);
   assert.equal(urls.length, 4);
   assert.deepEqual(
     queue.map((game) => game.appid),

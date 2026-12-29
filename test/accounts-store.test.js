@@ -22,7 +22,7 @@ async function tempStore() {
   return { dir, file, legacyFile, store };
 }
 
-test('accounts: миграция одиночного session.json без повторного QR', async () => {
+test('accounts: legacy session.json migration without a new QR', async () => {
   const { file, legacyFile, store } = await tempStore();
   const legacy = createSecureSessionStore({ file: legacyFile, safeStorage: fakeSafeStorage });
   await legacy.saveSession({
@@ -34,16 +34,16 @@ test('accounts: миграция одиночного session.json без пов
   assert.equal(accounts[0].accountName, 'carlos');
   assert.equal(accounts[0].refreshToken, 'old-token');
   assert.equal(selectedId, '76561198000000001');
-  // Токен в accounts.json зашифрован, legacy-файл удалён.
+  // Token in accounts.json is encrypted, legacy file deleted.
   assert.ok(!(await readFile(file, 'utf8')).includes('old-token'));
   await assert.rejects(access(legacyFile));
 
-  // Повторная загрузка (новый процесс) видит тот же аккаунт.
+  // Reloading (new process) sees the same account.
   const again = createAccountsStore({ file, legacyFile, safeStorage: fakeSafeStorage });
   assert.equal((await again.load()).accounts.length, 1);
 });
 
-test('accounts: тот же SteamID обновляет токен, а не плодит дубль', async () => {
+test('accounts: same SteamID refreshes the token, no duplicate', async () => {
   const { store } = await tempStore();
   await store.upsert({ refreshToken: 't1', accountName: 'a', steamID: '111' });
   await store.upsert({ refreshToken: 't2', accountName: 'b', steamID: '222' });
@@ -52,10 +52,10 @@ test('accounts: тот же SteamID обновляет токен, а не пл�
   assert.equal(accounts.length, 2);
   assert.equal(updated.refreshToken, 't3');
   assert.equal(accounts.find((a) => a.id === '111').refreshToken, 't3');
-  assert.equal(selectedId, '111'); // первый добавленный остаётся выбранным
+  assert.equal(selectedId, '111'); // first added stays selected
 });
 
-test('accounts: выбор и удаление аккаунта переживают перезапуск', async () => {
+test('accounts: account selection and removal survive restart', async () => {
   const { file, legacyFile, store } = await tempStore();
   await store.upsert({ refreshToken: 't1', accountName: 'a', steamID: '111' });
   await store.upsert({ refreshToken: 't2', accountName: 'b', steamID: '222' });
@@ -65,21 +65,21 @@ test('accounts: выбор и удаление аккаунта пережива
   const again = createAccountsStore({ file, legacyFile, safeStorage: fakeSafeStorage });
   const { accounts, selectedId } = await again.load();
   assert.deepEqual(accounts.map((a) => a.id), ['111']);
-  assert.equal(selectedId, '111'); // выбор переехал на оставшийся
+  assert.equal(selectedId, '111'); // selection moved to the remaining one
 });
 
-test('accounts: адаптер farmer с динамическим id (pending -> SteamID)', async () => {
+test('accounts: farmer adapter with dynamic id (pending -> SteamID)', async () => {
   const { store } = await tempStore();
   let currentId = 'new-123';
   const saved = [];
   const adapter = store.sessionStoreFor(() => currentId, (a) => saved.push(a.id));
 
-  assert.equal(await adapter.loadSession(), null); // pending: будет QR
+  assert.equal(await adapter.loadSession(), null); // pending: QR expected
   await adapter.saveSession({ refreshToken: 'tok', accountName: 'a', steamID: '111' });
   assert.deepEqual(saved, ['111']);
-  currentId = '111'; // main переключил entry на настоящий id
+  currentId = '111'; // main switched the entry to the real id
   assert.equal((await adapter.loadSession()).refreshToken, 'tok');
 
-  await adapter.clearSession(); // logout удаляет именно этот аккаунт
+  await adapter.clearSession(); // logout removes exactly this account
   assert.equal((await store.load()).accounts.length, 0);
 });

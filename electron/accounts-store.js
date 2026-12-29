@@ -5,29 +5,31 @@ import {
   readSecureJson,
   writeSecureJson,
 } from './secure-session.js';
+import { t } from '../src/i18n.js';
 
 /**
- * Список аккаунтов Electron-приложения: accounts.json в userData,
- * токены внутри шифруются safeStorage/DPAPI так же, как раньше
- * одиночный session.json.
+ * Electron app account list: accounts.json in userData,
+ * tokens inside are encrypted with safeStorage/DPAPI, like before with
+ * the single session.json.
  *
- * Формат (после расшифровки):
+ * Format (after decryption):
  *   { accounts: [{id, accountName, steamID, refreshToken}], selectedId }
- * id — steamID, если известен, иначе имя аккаунта.
+ * id — steamID if known, otherwise the account name.
  *
- * Миграция: если accounts.json ещё нет, а старый session.json есть,
- * он становится единственным аккаунтом — заново сканировать QR
- * после обновления не нужно. Legacy-файл после миграции удаляется,
- * чтобы удалённый аккаунт не «воскрес» при следующем запуске.
+ * Migration: if accounts.json does not exist yet but legacy session.json does,
+ * it becomes the only account — no need to scan QR again
+ * after updating. The legacy file is deleted after migration
+ * so a removed account does not come back on the next launch.
  *
- * Все записи идут через очередь: несколько аккаунтов фармят
- * параллельно и могут обновлять токены одновременно.
+ * All writes go through a queue: several accounts farm
+ * in parallel and may refresh tokens at the same time.
  */
 export function accountIdOf(session) {
   return String(session.steamID ?? session.accountName ?? 'main');
 }
 
-export function createAccountsStore({ file, legacyFile, safeStorage, log = () => {} }) {
+export function createAccountsStore({ file, legacyFile, safeStorage, log = () => {}, lang = 'ru' }) {
+  const currentLang = () => (typeof lang === 'function' ? lang() : lang);
   let cache = null; // {accounts, selectedId}
   let queue = Promise.resolve();
   const enqueue = (fn) => {
@@ -40,7 +42,7 @@ export function createAccountsStore({ file, legacyFile, safeStorage, log = () =>
     if (cache) return cache;
     const exists = await access(file).then(() => true, () => false);
     if (exists) {
-      const data = await readSecureJson(file, safeStorage, log);
+      const data = await readSecureJson(file, safeStorage, log, currentLang);
       cache = {
         accounts: Array.isArray(data?.accounts)
           ? data.accounts.filter((a) => a?.refreshToken)
@@ -49,10 +51,10 @@ export function createAccountsStore({ file, legacyFile, safeStorage, log = () =>
       };
       return cache;
     }
-    // Миграция одиночного session.json версий <= 0.2.5.
+    // Migration of the single session.json from versions <= 0.2.5.
     cache = { accounts: [], selectedId: null };
     if (legacyFile) {
-      const legacy = createSecureSessionStore({ file: legacyFile, safeStorage, log });
+      const legacy = createSecureSessionStore({ file: legacyFile, safeStorage, log, lang: currentLang });
       const session = await legacy.loadSession();
       if (session) {
         const account = {
@@ -63,27 +65,27 @@ export function createAccountsStore({ file, legacyFile, safeStorage, log = () =>
         };
         cache.accounts.push(account);
         cache.selectedId = account.id;
-        await writeSecureJson(file, cache, safeStorage, log);
+        await writeSecureJson(file, cache, safeStorage, log, currentLang);
         await rm(legacyFile, { force: true });
-        log(`Перенёс сохранённый вход (${account.accountName ?? account.id}) в список аккаунтов.`);
+        log(t(currentLang(), 'migratedAccount', { name: account.accountName ?? account.id }));
       }
     }
     return cache;
   }
 
   async function persistLocked() {
-    await writeSecureJson(file, cache, safeStorage, log);
+    await writeSecureJson(file, cache, safeStorage, log, currentLang);
   }
 
   return {
     encryptionAvailable: () => encryptionAvailable(safeStorage),
 
-    /** {accounts, selectedId}; при первом вызове делает миграцию. */
+    /** {accounts, selectedId}; migrates on first call. */
     load: () => enqueue(loadLocked),
 
     /**
-     * Добавить аккаунт или обновить токен существующего (тот же
-     * SteamID не плодит дублей). Возвращает сохранённый аккаунт.
+     * Add an account or refresh the token of an existing one (the same
+     * SteamID creates no duplicates). Returns the saved account.
      */
     upsert(session, { select = false } = {}) {
       return enqueue(async () => {
@@ -125,13 +127,13 @@ export function createAccountsStore({ file, legacyFile, safeStorage, log = () =>
     },
 
     /**
-     * Адаптер sessionStore для одного SteamCardFarmer: ядро думает,
-     * что у него свой одиночный токен, а на деле это запись в списке.
-     * onSave(account) — после входа по QR / обновления токена.
+     * sessionStore adapter for one SteamCardFarmer: the core thinks
+     * it has its own single token, while really it is a list entry.
+     * onSave(account) — after QR sign-in / token refresh.
      */
     sessionStoreFor(idOrGetter, onSave = () => {}) {
-      // id может смениться после входа по QR (pending -> SteamID),
-      // поэтому main передаёт геттер, а не строку.
+      // id can change after QR sign-in (pending -> SteamID),
+      // so main passes a getter, not a string.
       const getId = typeof idOrGetter === 'function' ? idOrGetter : () => idOrGetter;
       return {
         loadSession: () =>

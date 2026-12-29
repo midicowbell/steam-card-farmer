@@ -1,11 +1,12 @@
 import * as cheerio from 'cheerio';
+import { t } from './i18n.js';
 
 /**
- * Разбор одной страницы значков Steam (steamcommunity.com/my/badges).
+ * Parsing one Steam badges page (steamcommunity.com/my/badges).
  *
- * Нас интересуют только строки игр с карточками: у них есть ссылка
- * вида /gamecards/<appid>/ и текст "N card drops remaining".
- * Значки сообщества, лет службы и т.п. таких ссылок не имеют и пропускаются.
+ * Only game rows with cards matter: they have a link
+ * like /gamecards/<appid>/ and the text "N card drops remaining".
+ * Community badges, years of service etc. have no such links and are skipped.
  *
  * @param {string} html
  * @returns {{appid:number, name:string, dropsRemaining:number, playtimeHours:number|null}[]}
@@ -55,8 +56,8 @@ export function parseBadgesPage(html) {
 }
 
 /**
- * У одной игры на странице может быть две строки: обычный и фольгированный
- * значок. Оставляем одну запись с максимальным числом оставшихся выпадений.
+ * One game can have two rows on the page: normal and foil
+ * badge. Keep one entry with the maximum drops remaining.
  */
 export function dedupeGames(games) {
   const byAppid = new Map();
@@ -69,7 +70,7 @@ export function dedupeGames(games) {
   return [...byAppid.values()];
 }
 
-/** Очередь фарма: только игры, где карточки ещё выпадают. */
+/** Farm queue: only games that still drop cards. */
 export function buildQueue(games, blacklist = new Set()) {
   return dedupeGames(games).filter(
     (game) => game.dropsRemaining > 0 && !blacklist.has(game.appid),
@@ -79,10 +80,10 @@ export function buildQueue(games, blacklist = new Set()) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Скачивает все страницы значков и возвращает очередь фарма.
- * cookies — массив строк "name=value" из события webSession steam-user.
+ * Downloads all badge pages and returns the farm queue.
+ * cookies — array of strings "name=value" from the steam-user webSession event.
  */
-export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {} } = {}) {
+export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}, lang = 'ru' } = {}) {
   const cookieHeader = cookies.map((c) => c.split(';')[0]).join('; ');
   const all = [];
   const seenAppids = new Set();
@@ -91,8 +92,8 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
   for (let page = 1; page <= 100; page++) {
     let url = `https://steamcommunity.com/my/badges/?l=english&p=${page}`;
     let response;
-    // /my/badges всегда редиректит на /profiles/<id>/badges — это норма,
-    // идём за редиректом. Мёртвая веб-сессия редиректит на /login.
+    // /my/badges always redirects to /profiles/<id>/badges — that is normal,
+    // follow the redirect. A dead web session redirects to /login.
     for (let redirectCount = 0; ; redirectCount++) {
       response = await fetchFn(url, {
         headers: {
@@ -104,24 +105,21 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
       if (response.status < 300 || response.status >= 400) break;
       const location = response.headers?.get?.('location');
       if (!location || redirectCount >= 5) {
-        throw new Error(`Страница значков ответила HTTP ${response.status} без адреса перехода`);
+        throw new Error(t(lang, 'badgesHttpNoLocation', { status: response.status }));
       }
       const next = new URL(location, url);
       if (next.pathname.startsWith('/login')) {
-        throw new Error(
-          'Steam отправил на страницу входа — веб-сессия недействительна. ' +
-            'Удали data/session.json и зайди по QR заново.',
-        );
+        throw new Error(t(lang, 'badgesDeadSession'));
       }
-      // Редирект Steam может потерять query (?l=english&p=N) — тогда каждая
-      // «страница» окажется первой. Возвращаем недостающие параметры.
+      // The Steam redirect can drop the query (?l=english&p=N) — then every
+      // "page" would be the first one. Restore the missing parameters.
       for (const [key, value] of new URL(url).searchParams) {
         if (!next.searchParams.has(key)) next.searchParams.set(key, value);
       }
       url = next.toString();
     }
     if (!response.ok) {
-      throw new Error(`Страница значков ответила HTTP ${response.status}`);
+      throw new Error(t(lang, 'badgesHttp', { status: response.status }));
     }
 
     const html = await response.text();
@@ -130,14 +128,14 @@ export async function fetchBadgeQueue(cookies, { fetchFn = fetch, log = () => {}
 
     const games = parseBadgesPage(html);
     if (games.length === 0) break;
-    // Страница без новых игр — пагинация зациклилась или страницы кончились.
+    // A page with no new games — pagination looped or pages ended.
     const newGames = games.filter((game) => !seenAppids.has(game.appid));
     if (newGames.length === 0) break;
     for (const game of games) seenAppids.add(game.appid);
     all.push(...games);
-    log(`Страница значков ${page}: найдено игр с карточками — ${games.length}`);
+    log(t(lang, 'badgesPageLog', { page, games: games.length }));
 
-    // Не долбим Steam запросами подряд.
+    // Do not hammer Steam with back-to-back requests.
     await sleep(400);
   }
 
