@@ -104,9 +104,11 @@ async function startFarming() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 648,
+    width: 620,
     height: 640,
-    minWidth: 560,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     minHeight: 340,
     // Liquid glass как у Raycast: безрамочное прозрачное окно, на Windows 11
     // размытие фона делает сама ОС (acrylic), на Win10/Linux стекло рисует CSS.
