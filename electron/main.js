@@ -289,7 +289,7 @@ function setupAutoUpdate() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 628,
+    width: 652,
     height: 640,
     resizable: false,
     maximizable: false,
