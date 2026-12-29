@@ -1,6 +1,6 @@
 {
   "name": "steam-card-farmer",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Local Steam trading-card farmer: Raycast-style Electron app + CLI/Docker core. QR sign-in, badge queue, one game at a time, multiple accounts, auto-update.",
   "private": true,
   "main": "electron/main.js",
