@@ -100,6 +100,25 @@ function currentHtml(current, paused) {
     </div>`;
 }
 
+function updateHtml() {
+  const update = state.update;
+  if (!update) return '';
+  if (update.status === 'downloading') {
+    return `<div class="updatebanner">
+      <span class="dot warn"></span>
+      <span>Скачиваю обновление ${esc(update.version)}… ${update.percent ?? 0}%</span>
+    </div>`;
+  }
+  if (update.status === 'downloaded') {
+    return `<div class="updatebanner ready">
+      <span class="dot"></span>
+      <span>Доступно обновление ${esc(update.version)}</span>
+      <button class="glassbtn go" id="installUpdate">Перезапустить</button>
+    </div>`;
+  }
+  return '';
+}
+
 function accountsHtml() {
   const pills = (state.accounts ?? []).map((account) => {
     const [, cls] = STATUS[account.status] ?? ['', 'off'];
@@ -190,6 +209,7 @@ function render() {
       ? `${esc(state.accountName)} · невидимка`
       : 'локальное приложение · невидимка'}</div>
     ${accountsHtml()}
+    ${updateHtml()}
     ${state.encryptionAvailable ? '' : `<div class="banner">Шифрование токенов средствами Windows (safeStorage/DPAPI) недоступно на этой системе — токены будут сохранены без шифрования. Не передавай файлы приложения другим людям.</div>`}
     <main>${body}</main>
     <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>
@@ -216,6 +236,8 @@ function render() {
     el.addEventListener('click', () => confirmRemove(el.dataset.remove)));
   document.getElementById('addAccount')?.addEventListener('click', () =>
     window.farmer.addAccount());
+  document.getElementById('installUpdate')?.addEventListener('click', () =>
+    window.farmer.installUpdate());
   document.getElementById('logout')?.addEventListener('click', () =>
     confirmRemove(state.selectedId));
   const logEl = document.getElementById('log');
@@ -260,6 +282,7 @@ function normalize(next) {
     accounts: next.accounts ?? [],
     selectedId: next.selectedId,
     encryptionAvailable: next.encryptionAvailable,
+    update: next.update ?? null,
     autostart: next.autostart,
     version: next.version,
   };

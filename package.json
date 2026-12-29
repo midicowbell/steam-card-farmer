@@ -1,6 +1,6 @@
 {
   "name": "steam-card-farmer",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Локальный фарм карточек Steam: Electron-приложение в стиле Raycast + CLI/Docker ядро. Вход по QR, очередь из значков, одна игра за раз.",
   "private": true,
   "main": "electron/main.js",
@@ -13,11 +13,12 @@
     "list": "node src/index.js --list",
     "logout": "node src/index.js --logout",
     "app": "electron .",
-    "dist:win": "electron-builder --win portable",
+    "dist:win": "electron-builder --win --publish never",
     "test": "node --test"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
+    "electron-updater": "^6.8.11",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
     "steam-session": "^1.9.4",
@@ -40,11 +41,30 @@
       "output": "dist"
     },
     "win": {
-      "target": "portable",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "assets/icon.png"
     },
     "portable": {
       "artifactName": "SteamCardFarmer-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "midicowbell",
+        "repo": "steam-card-farmer",
+        "releaseType": "release"
+      }
+    ],
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "SteamCardFarmer-Setup-${version}.exe",
+      "shortcutName": "Steam Card Farmer",
+      "uninstallDisplayName": "Steam Card Farmer ${version}",
+      "deleteAppDataOnUninstall": false
     }
   }
 }

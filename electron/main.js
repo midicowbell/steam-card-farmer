@@ -11,7 +11,10 @@ import {
   Tray,
   nativeImage,
 } from 'electron';
+import electronUpdater from 'electron-updater';
 import { SteamCardFarmer } from '../src/farmer.js';
+
+const { autoUpdater } = electronUpdater;
 import { createAccountsStore } from './accounts-store.js';
 
 // UI простой и статичный: GPU-процесс не нужен, экономим память в фоне.
@@ -23,6 +26,8 @@ const iconPath = path.join(here, '..', 'assets', 'icon.png');
 let window = null;
 let tray = null;
 let quitting = false;
+// Автообновление: {status: 'downloading'|'downloaded', version, percent} | null
+let updateState = null;
 const logLines = [];
 
 const accountsStore = createAccountsStore({
@@ -71,6 +76,7 @@ function uiState() {
         }
       : null,
     encryptionAvailable: accountsStore.encryptionAvailable(),
+    update: updateState,
     autostart: app.getLoginItemSettings().openAtLogin,
     version: app.getVersion(),
   };
@@ -220,6 +226,55 @@ async function removeAccount(id) {
   pushState();
 }
 
+/**
+ * Автообновление через GitHub Releases (electron-updater).
+ * Работает только в установленной NSIS-версии: в dev и в portable
+ * exe обновлять нечего, тихо пропускаем. Скачивание в фоне само,
+ * установка — только по кнопке в окне или при обычном выходе,
+ * фарм молча не прерываем. Ошибки проверки — только в лог.
+ */
+function setupAutoUpdate() {
+  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = null;
+
+  autoUpdater.on('update-available', (info) => {
+    updateState = { status: 'downloading', version: info.version, percent: 0 };
+    pushLog(`Доступно обновление ${info.version}, скачиваю в фоне…`);
+    pushState();
+  });
+  autoUpdater.on('download-progress', (progress) => {
+    if (updateState?.status !== 'downloading') return;
+    const percent = Math.floor(progress.percent);
+    if (percent === updateState.percent) return;
+    updateState = { ...updateState, percent };
+    pushState();
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    updateState = { status: 'downloaded', version: info.version, percent: 100 };
+    pushLog(`Обновление ${info.version} скачано. Установится при перезапуске.`);
+    notify(
+      'Обновление готово',
+      `Steam Card Farmer ${info.version} скачан. Перезапусти приложение, чтобы установить.`,
+    );
+    pushState();
+  });
+  autoUpdater.on('error', (err) => {
+    // Нет сети / релиз ещё не опубликован — не пугаем, просто лог.
+    pushLog(`Проверка обновлений не удалась: ${err.message}`);
+    if (updateState?.status === 'downloading') {
+      updateState = null;
+      pushState();
+    }
+  });
+
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  // Раз в 4 часа достаточно: приложение живёт в трее сутками.
+  setInterval(check, 4 * 60 * 60 * 1000).unref();
+}
+
 function createWindow() {
   window = new BrowserWindow({
     width: 600,
@@ -363,6 +418,13 @@ ipcMain.handle('farmer:remove-account', async (_event, id) => {
   await removeAccount(id ?? selectedId);
   return uiState();
 });
+ipcMain.handle('farmer:install-update', () => {
+  if (updateState?.status !== 'downloaded') return;
+  quitting = true;
+  for (const entry of entries.values()) entry.farmer.stop();
+  // Тихая установка и запуск новой версии после неё.
+  autoUpdater.quitAndInstall(true, true);
+});
 ipcMain.handle('farmer:set-autostart', (_event, enabled) => {
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
   pushState();
@@ -380,6 +442,7 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     createWindow();
     createTray();
+    setupAutoUpdate();
     if (!accountsStore.encryptionAvailable()) {
       pushLog('ВНИМАНИЕ: шифрование токенов (safeStorage) недоступно на этой системе.');
     }

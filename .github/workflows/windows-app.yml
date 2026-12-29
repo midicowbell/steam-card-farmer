@@ -3,10 +3,13 @@ name: Windows app
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
+# contents: write нужен, чтобы electron-builder по тегу v* создал
+# GitHub Release с установщиком и latest.yml для автообновления.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -22,8 +25,18 @@ jobs:
       - run: npm ci
       - run: npm test
 
-      - name: Build portable exe
+      # Обычный пуш в main: просто сборка, артефакт ниже.
+      - name: Build installer + portable exe
+        if: github.ref_type != 'tag'
         run: npm run dist:win
+
+      # Тег v*: сборка + публикация релиза. Установленное приложение
+      # само подхватит его через electron-updater.
+      - name: Build and publish release
+        if: github.ref_type == 'tag'
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
