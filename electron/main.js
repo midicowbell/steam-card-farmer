@@ -14,6 +14,9 @@ import {
 import { SteamCardFarmer } from '../src/farmer.js';
 import { createSecureSessionStore } from './secure-session.js';
 
+// UI простой и статичный: GPU-процесс не нужен, экономим память в фоне.
+app.disableHardwareAcceleration();
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const iconPath = path.join(here, '..', 'assets', 'icon.png');
 
@@ -101,11 +104,11 @@ async function startFarming() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 560,
-    height: 780,
-    minWidth: 480,
-    minHeight: 600,
-    backgroundColor: '#141416',
+    width: 588,
+    height: 640,
+    minWidth: 520,
+    minHeight: 420,
+    backgroundColor: '#0f0f11',
     title: 'Steam Card Farmer',
     icon: iconPath,
     autoHideMenuBar: true,
@@ -114,15 +117,19 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: true,
     },
   });
   window.loadFile(path.join(here, 'renderer', 'index.html'));
 
-  // Закрытие окна сворачивает в трей, фарм продолжается.
+  // Закрытие окна = в трей: окно полностью уничтожается, renderer-процесс
+  // завершается и не ест ни CPU, ни RAM. Фарм живёт в main-процессе,
+  // состояние и лог копятся здесь и отдадутся при следующем открытии.
   window.on('close', (event) => {
     if (!quitting) {
       event.preventDefault();
-      window.hide();
+      window.destroy();
     }
   });
   window.on('closed', () => {
@@ -171,6 +178,12 @@ function createTray() {
   updateTrayMenu();
 }
 
+ipcMain.handle('farmer:resize', (_event, height) => {
+  if (!window || window.isMaximized() || !Number.isFinite(height)) return;
+  const target = Math.max(420, Math.min(900, Math.round(height)));
+  const [width, current] = window.getContentSize();
+  if (Math.abs(current - target) > 2) window.setContentSize(width, target);
+});
 ipcMain.handle('farmer:get-state', () => ({ state: uiState(), log: logLines }));
 ipcMain.handle('farmer:start', () => {
   startFarming();
@@ -203,6 +216,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.midicowbell.steam-card-farmer');
+    Menu.setApplicationMenu(null);
     createWindow();
     createTray();
     if (!sessionStore.encryptionAvailable()) {

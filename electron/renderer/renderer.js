@@ -9,7 +9,14 @@ const esc = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
-const cardsWord = (n) => (n === 1 ? 'карточка' : n >= 2 && n <= 4 ? 'карточки' : 'карточек');
+const plural = (n, forms) => {
+  const mod10 = n % 10, mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+  return forms[2];
+};
+const cardsWord = (n) => plural(n, ['карточка', 'карточки', 'карточек']);
+const gamesWord = (n) => plural(n, ['игра', 'игры', 'игр']);
 
 function estimate(totalCards) {
   if (!totalCards) return '—';
@@ -29,6 +36,29 @@ const STATUS = {
   error: ['Ошибка', 'warn'],
 };
 
+function statsHtml() {
+  return `
+    <div class="stats">
+      <div class="stat"><b>${state.queue.length}</b><span>${gamesWord(state.queue.length)} в очереди</span></div>
+      <div class="stat"><b>${state.totalCards}</b><span>${cardsWord(state.totalCards)} осталось</span></div>
+      <div class="stat"><b>${estimate(state.totalCards)}</b><span>примерно до конца</span></div>
+    </div>`;
+}
+const QUEUE_LIMIT = 30;
+function queueHtml(games) {
+  const shown = games.slice(0, QUEUE_LIMIT);
+  const rest = games.length - shown.length;
+  return shown.map((game) => `
+    <div class="row">
+      <img src="${cover(game.appid)}" alt="" width="92" height="35" loading="lazy" decoding="async">
+      <div><div class="name">${esc(game.name)}</div><div class="meta">AppID ${game.appid}</div></div>
+      <div class="cards">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</div>
+    </div>`).join('') +
+    (rest > 0
+      ? `<div class="row more"><div class="meta">и ещё ${rest} ${gamesWord(rest)} в очереди</div></div>`
+      : '');
+}
+
 function render() {
   if (!state) {
     app.innerHTML = '<div class="empty">Загружаюсь…</div>';
@@ -43,21 +73,22 @@ function render() {
   if (state.status === 'qr') {
     body = `
       <div class="qr">
-        ${state.qrDataUrl ? `<img src="${state.qrDataUrl}" alt="QR-код входа Steam">` : '<p>Генерирую QR-код…</p>'}
+        <div class="qrbox">${state.qrDataUrl
+          ? `<img src="${state.qrDataUrl}" alt="QR-код входа Steam">`
+          : '<div><div class="spinner"></div><div class="qrwait">Генерирую QR-код…</div></div>'}</div>
         <h3>${state.qrScanned ? 'Подтверди вход в приложении Steam' : 'Вход по QR-коду'}</h3>
         <p>Открой мобильное приложение Steam → значок щита Steam Guard → сканировать QR-код.
-        Пароль в программу не попадает. Код обновляется сам, если истечёт.</p>
-      </div>`;
+        Пароль в программу не попадает, код обновляется сам, если истечёт.</p>
+        <div class="scanstate ${state.qrScanned ? 'ok' : ''}"><span class="dot"></span>${
+          state.qrScanned ? 'Код отсканирован, жду подтверждения' : 'Жду сканирования'}</div>
+      </div>
+      ${state.queue.length ? statsHtml() : ''}`;
   } else if (current && (state.status === 'farming' || state.status === 'paused')) {
     body = `
-      <div class="stats">
-        <div class="stat"><b>${state.queue.length}</b><span>игр в очереди</span></div>
-        <div class="stat"><b>${state.totalCards}</b><span>карточек осталось</span></div>
-        <div class="stat"><b>${estimate(state.totalCards)}</b><span>примерно до конца</span></div>
-      </div>
+      ${statsHtml()}
       <div class="sec">Сейчас фармится</div>
       <div class="now">
-        <img src="${cover(current.appid)}" alt="">
+        <img src="${cover(current.appid)}" alt="" width="120" height="45" decoding="async">
         <div>
           <h3>${esc(current.name)}</h3>
           <p>${state.status === 'paused'
@@ -67,37 +98,25 @@ function render() {
         </div>
         <button class="btn" id="toggle">Стоп</button>
       </div>
-      ${rest.length ? `<div class="sec">Далее в очереди</div>` + rest.map((game) => `
-        <div class="row">
-          <img src="${cover(game.appid)}" alt="">
-          <div><div class="name">${esc(game.name)}</div><div class="meta">AppID ${game.appid}</div></div>
-          <div class="cards">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</div>
-        </div>`).join('') : ''}`;
+      ${rest.length ? `<div class="sec">Далее в очереди</div>` + queueHtml(rest) : ''}`;
   } else if (state.status === 'done') {
-    body = `<div class="empty">Все карточки выбиты, очередь пуста.<br>Новые игры с карточками появятся здесь после следующего запуска.</div>
+    body = `${statsHtml()}
+      <div class="empty"><b>Все карточки выбиты</b>Очередь пуста. Новые игры с карточками появятся здесь после следующего запуска.</div>
       <div class="now"><div><h3>Фармить больше нечего</h3><p>Можно закрыть окно — приложение останется в трее.</p></div>
       <button class="btn start" id="toggle">Проверить ещё раз</button></div>`;
   } else if (state.status === 'connecting') {
-    body = `<div class="empty">Подключаюсь к Steam и читаю страницу значков…</div>`;
+    body = `${state.queue.length ? statsHtml() : ''}
+      <div class="empty"><div class="spinner"></div><b>Подключаюсь к Steam</b>Читаю страницу значков и собираю очередь…</div>
+      ${state.queue.length ? `<div class="sec">Очередь</div>` + queueHtml(state.queue) : ''}`;
   } else {
     body = `
-      ${state.queue.length ? `
-      <div class="stats">
-        <div class="stat"><b>${state.queue.length}</b><span>игр в очереди</span></div>
-        <div class="stat"><b>${state.totalCards}</b><span>карточек осталось</span></div>
-        <div class="stat"><b>${estimate(state.totalCards)}</b><span>примерно до конца</span></div>
-      </div>` : ''}
+      ${state.queue.length ? statsHtml() : ''}
       <div class="now">
         <div><h3>${state.status === 'error' ? 'Что-то пошло не так' : 'Фарм остановлен'}</h3>
         <p>${esc(state.error ?? 'Нажми «Фармить», чтобы продолжить с того же места.')}</p></div>
         <button class="btn start" id="toggle">Фармить</button>
       </div>
-      ${state.queue.map((game) => `
-        <div class="row">
-          <img src="${cover(game.appid)}" alt="">
-          <div><div class="name">${esc(game.name)}</div><div class="meta">AppID ${game.appid}</div></div>
-          <div class="cards">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</div>
-        </div>`).join('')}`;
+      ${state.queue.length ? `<div class="sec">Очередь</div>` + queueHtml(state.queue) : ''}`;
   }
 
   app.innerHTML = `
@@ -113,11 +132,12 @@ function render() {
     ${body}
     <div class="foot">
       <button id="logBtn">${logOpen ? 'Скрыть лог' : 'Показать лог'}</button>
-      <label><input type="checkbox" id="autostart" ${state.autostart ? 'checked' : ''}> Автозапуск с Windows</label>
-      ${state.accountName || running ? '<button id="logout">Выйти из аккаунта</button>' : ''}
-      <span style="margin-left:auto">v${esc(state.version ?? '')}</span>
+      <label title="Запускать приложение вместе с Windows"><input type="checkbox" id="autostart" ${state.autostart ? 'checked' : ''}> Автозапуск</label>
+      ${state.accountName || running ? '<button id="logout">Выйти</button>' : ''}
+      <span class="spacer"></span>
+      <span>v${esc(state.version ?? '')}</span>
     </div>
-    <div class="log ${logOpen ? 'open' : ''}" id="log">${esc(logLines.join('\n'))}</div>`;
+    <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>`;
 
   document.getElementById('toggle')?.addEventListener('click', async () => {
     if (running && state.status !== 'qr') await window.farmer.stop();
@@ -137,15 +157,24 @@ function render() {
   });
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
+  // Окно подгоняется под высоту карточки, как компактный Raycast-попап.
+  requestAnimationFrame(() => {
+    window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 28);
+  });
 }
 
+let lastStateJson = '';
 window.farmer.onState((next) => {
+  const json = JSON.stringify(next);
+  if (json === lastStateJson) return;
+  lastStateJson = json;
   state = next;
   render();
 });
 window.farmer.onLog((line) => {
   logLines.push(line);
   if (logLines.length > 300) logLines.shift();
+  if (!logOpen) return;
   const logEl = document.getElementById('log');
   if (logEl) {
     logEl.textContent = logLines.join('\n');
