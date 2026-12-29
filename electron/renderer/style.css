@@ -156,3 +156,5 @@ kbd{font:600 10px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,2
 .updbtn:hover{background:rgba(255,110,90,.28)}
 .updbtn.busy{cursor:default;color:rgba(255,255,255,.55);border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.06)}
 .updbtn.ready{border-color:rgba(120,220,150,.5);background:rgba(90,200,130,.16);color:#9fe8b4}
+.updbtn.ghost{border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:rgba(255,255,255,.55);padding:3px 7px}
+.updbtn.ghost:hover{color:#fff;background:rgba(255,255,255,.12)}

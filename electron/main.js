@@ -253,6 +253,15 @@ function setupAutoUpdate() {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = null;
 
+  autoUpdater.on('update-not-available', () => {
+    if (updateState?.status === 'checking') {
+      updateState = { status: 'uptodate', version: app.getVersion(), percent: 0 };
+      pushState();
+      setTimeout(() => {
+        if (updateState?.status === 'uptodate') { updateState = null; pushState(); }
+      }, 4000).unref();
+    }
+  });
   autoUpdater.on('update-available', (info) => {
     if (updateState?.status === 'downloading' || updateState?.status === 'downloaded') return;
     updateState = { status: 'available', version: info.version, percent: 0 };
@@ -430,6 +439,16 @@ ipcMain.handle('farmer:add-account', () => {
 ipcMain.handle('farmer:remove-account', async (_event, id) => {
   await removeAccount(id ?? selectedId);
   return uiState();
+});
+ipcMain.handle('farmer:check-update', () => {
+  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
+  if (updateState && updateState.status !== 'uptodate') return;
+  updateState = { status: 'checking', version: app.getVersion(), percent: 0 };
+  pushState();
+  autoUpdater.checkForUpdates().catch((err) => {
+    pushLog(L('updateCheckFailed', { message: err.message }));
+    if (updateState?.status === 'checking') { updateState = null; pushState(); }
+  });
 });
 ipcMain.handle('farmer:download-update', () => {
   if (updateState?.status !== 'available') return;

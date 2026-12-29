@@ -149,7 +149,15 @@ function currentHtml(current, paused) {
 
 function updateButtonHtml() {
   const update = state.update;
-  if (!update) return '';
+  if (!update) {
+    return `<button class="updbtn ghost" id="checkUpdate" title="${t('checkUpdates')}">↻</button>`;
+  }
+  if (update.status === 'checking') {
+    return `<span class="updbtn busy">${t('checkingUpdates')}</span>`;
+  }
+  if (update.status === 'uptodate') {
+    return `<span class="updbtn ready">${t('upToDate')}</span>`;
+  }
   if (update.status === 'available') {
     return `<button class="updbtn" id="downloadUpdate" title="${t('updateAvailable', { version: esc(update.version) })}">↓ ${t('updateButton', { version: esc(update.version) })}</button>`;
   }
@@ -307,6 +315,8 @@ function render() {
     window.farmer.installUpdate());
   document.getElementById('downloadUpdate')?.addEventListener('click', () =>
     window.farmer.downloadUpdate());
+  document.getElementById('checkUpdate')?.addEventListener('click', () =>
+    window.farmer.checkUpdate());
   document.getElementById('logout')?.addEventListener('click', () =>
     confirmRemove(state.selectedId));
   const logEl = document.getElementById('log');

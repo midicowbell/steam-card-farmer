@@ -1,6 +1,6 @@
 {
   "name": "steam-card-farmer",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "description": "Local Steam trading-card farmer: Raycast-style Electron app + CLI/Docker core. QR sign-in, badge queue, one game at a time, multiple accounts, auto-update.",
   "private": true,
   "main": "electron/main.js",
@@ -59,12 +59,16 @@
       }
     ],
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
       "artifactName": "SteamCardFarmer-Setup-${version}.exe",
       "shortcutName": "Steam Card Farmer",
       "uninstallDisplayName": "Steam Card Farmer ${version}",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
     }
   }
 }
