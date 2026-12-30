@@ -258,7 +258,7 @@ function render() {
     const cbar = document.getElementById('farmProgress');
     if (cbar) cbar.style.width = `${cbar.dataset.pct ?? 0}%`;
     requestAnimationFrame(() => {
-      window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52, 560);
+      window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52, 660);
     });
     return;
   }

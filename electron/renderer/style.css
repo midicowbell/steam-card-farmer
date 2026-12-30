@@ -173,8 +173,8 @@ kbd{font:600 10px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,2
 .compactbar button{-webkit-app-region:no-drag}
 .compactbar .grow{display:flex;flex-direction:column;min-width:0;flex:1}
 .compactbar .name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.compactbar .sub{font-size:11px;color:rgba(255,255,255,.55);white-space:nowrap}
-.compactclock{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font-family:ui-monospace,monospace;font-size:15px;font-weight:600}
+.compactbar .sub{font-size:11px;color:rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compactclock{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none;font-family:ui-monospace,monospace;font-size:15px;font-weight:600}
 .compactclock .progress{width:90px;margin:0}
 .winbtn{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:rgba(255,255,255,.8);cursor:pointer}
 
