@@ -1,6 +1,19 @@
-# Steam Card Farmer
+<div align="center">
+
+# 🂡 Steam Card Farmer
+
+**Farm Steam trading cards from a liquid-glass window. QR sign-in, one button, no configs.**
 
 [English](README.md) · [Русский](README.ru.md)
+
+[![Latest release](https://img.shields.io/github/v/release/midicowbell/steam-card-farmer)](https://github.com/midicowbell/steam-card-farmer/releases)
+[![Downloads](https://img.shields.io/github/downloads/midicowbell/steam-card-farmer/total)](https://github.com/midicowbell/steam-card-farmer/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#install-windows)
+
+![Steam Card Farmer demo](docs/demo.gif)
+
+</div>
 
 A local Steam trading-card farmer with a Raycast-style liquid-glass window.
 Sign in with a QR code (no password), the game queue comes from your badges
@@ -8,7 +21,6 @@ page, games farm one at a time (parallel farming kills drops), and your
 account stays invisible. No Steam client window, no games installed.
 Your PC just has to stay on while farming.
 
-![Steam Card Farmer window](docs/screenshot-en.png)
 
 ## Why not ASF?
 
@@ -21,8 +33,11 @@ and mature, but it is a config-file tool. This one is the opposite bet:
   timer with a progress hairline to the next card, the queue, one button.
 - **Multiple accounts** farming in parallel, like ASF bots, with a glass
   account switcher in the window.
-- **Auto-update** from GitHub Releases — install once, updates arrive
-  by themselves and never interrupt farming silently.
+- **Auto-update** from GitHub Releases — install once; updates are
+  offered as a small button by the version and download only when you
+  click, never interrupting farming silently.
+- **Compact mode & accent colors** — a one-line glass bar that floats
+  above your windows, five accent colors, settings in the window.
 - **English / Russian** UI, picked from your system language, switchable
   in the footer.
 - **Light in the background**: closing the window destroys it completely,
@@ -32,12 +47,13 @@ and mature, but it is a config-file tool. This one is the opposite bet:
 
 Download `SteamCardFarmer-Setup-<version>.exe` from the latest
 [release](https://github.com/midicowbell/steam-card-farmer/releases) and run
-it: one click, no admin rights, shortcut included. After that the app
-updates itself: it checks for new releases on launch and every few hours,
-downloads in the background and shows a banner in the window —
-"Update available · Restart". Farming is never interrupted silently;
-the update installs on the button or on a normal quit. Accounts and
-tokens survive updates.
+it: pick any disk and folder, no admin rights needed for a per-user
+install, shortcuts included, standard uninstaller in Windows Settings.
+After that the app checks for new releases on launch and every few
+hours; when one exists, a small update button appears next to the
+version and downloads only when you click it. Farming is never
+interrupted silently. Accounts and tokens survive updates and
+uninstalling.
 
 A portable `SteamCardFarmer-<version>.exe` is in the same release if you
 prefer no install; it does not auto-update.

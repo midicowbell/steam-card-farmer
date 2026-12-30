@@ -1,6 +1,19 @@
-# Steam Card Farmer
+<div align="center">
+
+# 🂡 Steam Card Farmer
+
+**Фарм карточек Steam из liquid-glass окна. Вход по QR, одна кнопка, никаких конфигов.**
 
 [English](README.md) · [Русский](README.ru.md)
+
+[![Последний релиз](https://img.shields.io/github/v/release/midicowbell/steam-card-farmer)](https://github.com/midicowbell/steam-card-farmer/releases)
+[![Загрузки](https://img.shields.io/github/downloads/midicowbell/steam-card-farmer/total)](https://github.com/midicowbell/steam-card-farmer/releases)
+[![Лицензия: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Платформа: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#установка-windows)
+
+![Steam Card Farmer](docs/demo.gif)
+
+</div>
 
 Локальная программа для фарма карточек Steam, аналог ASF по сути, но проще:
 вход по QR-коду без пароля, очередь игр берётся со страницы значков,
@@ -9,7 +22,6 @@
 Steam-клиент открывать не надо, игры устанавливать не надо.
 Компьютер должен быть включён, пока идёт фарм.
 
-![Окно Steam Card Farmer](docs/screenshot-ru.png)
 
 ## Приложение для Windows (основной способ)
 
