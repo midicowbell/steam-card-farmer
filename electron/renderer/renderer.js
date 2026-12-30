@@ -2,6 +2,8 @@ const app = document.getElementById('app');
 let state = null;
 let logLines = [];
 let logOpen = false;
+let settingsOpen = false;
+const ACCENTS = { red:['#ff7878','#ffb199','rgba(255,92,92,.20)'], violet:['#a78bfa','#d8b4fe','rgba(150,110,255,.20)'], blue:['#60a5fa','#93c5fd','rgba(80,140,255,.20)'], green:['#4ade80','#86efac','rgba(70,200,120,.18)'], amber:['#fbbf24','#fcd34d','rgba(240,180,60,.18)'] };
 
 // Strings come from the main process (src/i18n.js) inside the state,
 // so the renderer and the core always speak the same language.
@@ -208,7 +210,56 @@ function progressLineHtml() {
   return cls ? `<div class="progress ${cls}"><i style="width:100%"></i></div>` : '';
 }
 
+function settingsHtml() {
+  if (!settingsOpen) return '';
+  const swatches = Object.entries(ACCENTS).map(([name, [a1]]) =>
+    `<button class="swatch ${state.accent === name ? 'sel' : ''}" data-accent="${name}" style="background:${a1}" title="${name}"></button>`).join('');
+  return `<div class="settings">
+    <div class="setrow"><span>${t('compactMode')}</span>
+      <button class="toggle ${state.compact ? 'on' : ''}" id="compactToggle"><i></i></button></div>
+    <div class="setrow"><span>${t('accentColor')}</span><span class="swatches">${swatches}</span></div>
+    <div class="setrow"><span>${t('autostart')}</span>
+      <button class="toggle ${state.autostart ? 'on' : ''}" id="autostartToggle"><i></i></button></div>
+    <div class="setrow"><span>${t('languageTitle')}</span>
+      <button class="action" id="langBtn">${state.lang === 'ru' ? 'RU' : 'EN'}<kbd>${state.lang === 'ru' ? 'EN' : 'RU'}</kbd></button></div>
+  </div>`;
+}
+function compactHtml() {
+  const current = state.currentGame;
+  const running = ['farming', 'paused'].includes(state.status);
+  const progress = dropProgress();
+  return `<div class="glass compactbar">
+    <div class="glow"></div>
+    <span class="logo small">${LOGO}</span>
+    <span class="grow">
+      <span class="name">${esc(current?.name ?? t('appName') ?? 'Steam Card Farmer')}</span>
+      <span class="sub" id="farmTimer">${running ? timerText() : esc(state.accountName ?? '')}</span>
+    </span>
+    <span class="compactclock">
+      <span id="farmClock">${elapsedClock() ?? ''}</span>
+      <span class="progress"><i id="farmProgress" style="width:${progress ? Math.round(progress.fraction * 100) : 0}%"></i></span>
+    </span>
+    <button class="glassbtn ${running ? 'danger' : 'go'}" id="toggle">${running ? t('stop') : t('farm')}</button>
+    <button class="winbtn" id="expandBtn" title="${t('expand')}">⤢</button>
+    <button class="winbtn" id="winClose" title="${t('closeToTray')}">×</button>
+  </div>`;
+}
 function render() {
+  if (!state) return;
+  const [a1, a2, aglow] = ACCENTS[state.accent] ?? ACCENTS.red;
+  document.documentElement.style.setProperty('--a1', a1);
+  document.documentElement.style.setProperty('--a2', a2);
+  document.documentElement.style.setProperty('--aglow', aglow);
+  if (state.compact) {
+    app.innerHTML = compactHtml();
+    document.getElementById('toggle')?.addEventListener('click', toggleFarm);
+    document.getElementById('expandBtn')?.addEventListener('click', () => window.farmer.setCompact(false));
+    document.getElementById('winClose')?.addEventListener('click', () => window.farmer.close?.());
+    requestAnimationFrame(() => {
+      window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52, 560);
+    });
+    return;
+  }
   if (!state) {
     app.innerHTML = '<div class="glass"><div class="empty">…</div></div>';
     return;
@@ -284,27 +335,33 @@ function render() {
     ${accountsHtml()}
     ${state.encryptionAvailable ? '' : `<div class="banner">${t('encryptionWarning')}</div>`}
     <main>${body}</main>
+    ${settingsHtml()}
     <div class="log ${logOpen ? 'open' : ''}" id="log">${logOpen ? esc(logLines.join('\n')) : ''}</div>
     <footer class="foot">
       <span class="logo small">${LOGO}</span>
       <span class="ver">Steam Card Farmer · v${esc(state.version ?? '')}</span>${updateButtonHtml()}
       <span class="spacer"></span>
-      <button class="action" id="langBtn" title="${t('languageTitle')}">${state.lang === 'ru' ? 'RU' : 'EN'}<kbd>${state.lang === 'ru' ? 'EN' : 'RU'}</kbd></button>
       <button class="action" id="logBtn">${logOpen ? t('hideLog') : t('log')}<kbd>Ctrl</kbd><kbd>L</kbd></button>
-      <button class="action ${state.autostart ? 'on' : ''}" id="autostartBtn" title="${t('autostartTitle')}">${t('autostart')}<kbd>${state.autostart ? t('on') : t('off')}</kbd></button>
+      <button class="action ${settingsOpen ? 'on' : ''}" id="settingsBtn" title="${t('settings')}">⚙</button>
       ${state.accountName || running ? `<button class="action" id="logout">${t('logout')}</button>` : ''}
     </footer>
   </div>`;
 
   document.getElementById('toggle')?.addEventListener('click', toggleFarm);
   document.getElementById('logBtn').addEventListener('click', toggleLog);
-  document.getElementById('langBtn').addEventListener('click', () =>
+  document.getElementById('settingsBtn').addEventListener('click', () => {
+    settingsOpen = !settingsOpen; render();
+  });
+  document.getElementById('langBtn')?.addEventListener('click', () =>
     window.farmer.setLanguage(state.lang === 'ru' ? 'en' : 'ru'));
+  document.getElementById('compactToggle')?.addEventListener('click', () =>
+    window.farmer.setCompact(!state.compact));
+  document.getElementById('autostartToggle')?.addEventListener('click', () =>
+    window.farmer.setAutostart(!state.autostart));
+  document.querySelectorAll('[data-accent]').forEach((el) =>
+    el.addEventListener('click', () => window.farmer.setAccent(el.dataset.accent)));
   document.getElementById('winMin').addEventListener('click', () => window.farmer.minimize?.());
   document.getElementById('winClose').addEventListener('click', () => window.farmer.close?.());
-  document.getElementById('autostartBtn').addEventListener('click', async () => {
-    await window.farmer.setAutostart(!state.autostart);
-  });
   document.querySelectorAll('[data-acc]').forEach((el) =>
     el.addEventListener('click', () => window.farmer.selectAccount(el.dataset.acc)));
   document.querySelectorAll('[data-remove]').forEach((el) =>
@@ -322,7 +379,7 @@ function render() {
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
   requestAnimationFrame(() => {
-    window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52);
+    window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52, 652);
   });
 }
 
@@ -365,6 +422,8 @@ function normalize(next) {
     encryptionAvailable: next.encryptionAvailable,
     update: next.update ?? null,
     autostart: next.autostart,
+    accent: next.accent ?? 'red',
+    compact: next.compact === true,
     version: next.version,
   };
 }

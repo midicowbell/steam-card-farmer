@@ -27,13 +27,17 @@ const iconPath = path.join(here, '..', 'assets', 'icon.png');
 
 // UI language: saved choice wins, otherwise the system locale.
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
-let lang = (() => {
-  try {
-    const saved = JSON.parse(readFileSync(settingsFile, 'utf8'));
-    if (saved.lang === 'ru' || saved.lang === 'en') return saved.lang;
-  } catch { /* first launch */ }
-  return null; // resolved from app.getLocale() once ready
+const savedSettings = (() => {
+  try { return JSON.parse(readFileSync(settingsFile, 'utf8')); } catch { return {}; }
 })();
+let lang = savedSettings.lang === 'ru' || savedSettings.lang === 'en' ? savedSettings.lang : null;
+const ACCENTS = ['red', 'violet', 'blue', 'green', 'amber'];
+let accent = ACCENTS.includes(savedSettings.accent) ? savedSettings.accent : 'red';
+let compact = savedSettings.compact === true;
+function saveSettings() {
+  try { writeFileSync(settingsFile, JSON.stringify({ lang, accent, compact }), 'utf8'); }
+  catch { /* settings are best-effort */ }
+}
 const L = (key, params) => t(lang ?? 'en', key, params);
 
 let window = null;
@@ -94,6 +98,8 @@ function uiState() {
     encryptionAvailable: accountsStore.encryptionAvailable(),
     update: updateState,
     autostart: app.getLoginItemSettings().openAtLogin,
+    accent,
+    compact,
     version: app.getVersion(),
   };
 }
@@ -297,13 +303,15 @@ function setupAutoUpdate() {
 }
 
 function createWindow() {
+  // compact mode floats above other windows
   window = new BrowserWindow({
     width: 652,
     height: 640,
     resizable: false,
     maximizable: false,
     fullscreenable: false,
-    minHeight: 340,
+    minHeight: 120,
+    alwaysOnTop: compact,
     // Raycast-style liquid glass: frameless transparent window; on Windows 11
     // the OS does the background blur (acrylic); on Win10/Linux CSS draws the glass.
     frame: false,
@@ -410,11 +418,14 @@ function createTray() {
   updateTrayMenu();
 }
 
-ipcMain.handle('farmer:resize', (_event, height) => {
+ipcMain.handle('farmer:resize', (_event, height, width) => {
   if (!window || window.isMaximized() || !Number.isFinite(height)) return;
-  const target = Math.max(340, Math.min(940, Math.round(height)));
-  const [width, current] = window.getContentSize();
-  if (Math.abs(current - target) > 2) window.setContentSize(width, target);
+  const targetH = Math.max(120, Math.min(940, Math.round(height)));
+  const [currentW, currentH] = window.getContentSize();
+  const targetW = Number.isFinite(width) ? Math.round(width) : currentW;
+  if (Math.abs(currentH - targetH) > 2 || Math.abs(currentW - targetW) > 2) {
+    window.setContentSize(targetW, targetH);
+  }
 });
 ipcMain.handle('farmer:minimize', () => window?.minimize());
 ipcMain.handle('farmer:close', () => window?.close());
@@ -469,10 +480,19 @@ ipcMain.handle('farmer:install-update', () => {
 });
 ipcMain.handle('farmer:set-language', (_event, next) => {
   lang = normalizeLang(next);
-  try {
-    writeFileSync(settingsFile, JSON.stringify({ lang }), 'utf8');
-  } catch { /* settings are best-effort */ }
+  saveSettings();
   for (const entry of entries.values()) entry.farmer.setLanguage(lang);
+  pushState();
+  return uiState();
+});
+ipcMain.handle('farmer:set-accent', (_event, next) => {
+  if (ACCENTS.includes(next)) { accent = next; saveSettings(); pushState(); }
+  return uiState();
+});
+ipcMain.handle('farmer:set-compact', (_event, enabled) => {
+  compact = Boolean(enabled);
+  saveSettings();
+  window?.setAlwaysOnTop(compact);
   pushState();
   return uiState();
 });
