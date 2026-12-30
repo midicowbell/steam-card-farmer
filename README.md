@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#install-windows)
 
-![Steam Card Farmer demo](docs/demo.gif)
+![Steam Card Farmer demo](docs/demo.webp)
 
 </div>
 
