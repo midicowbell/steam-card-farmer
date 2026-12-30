@@ -204,16 +204,16 @@ function headerClockHtml() {
 function progressLineHtml() {
   if (state.status === 'farming' && state.currentGameSince) {
     const pct = Math.round(dropProgress().fraction * 1000) / 10;
-    return `<div class="progress"><i id="farmProgress" style="width:${pct}%"></i></div>`;
+    return `<div class="progress"><i id="farmProgress" data-pct="${pct}"></i></div>`;
   }
   const cls = { paused: 'warn', connecting: 'warn', qr: 'warn', error: 'err', done: 'done' }[state.status];
-  return cls ? `<div class="progress ${cls}"><i style="width:100%"></i></div>` : '';
+  return cls ? `<div class="progress ${cls}"><i class="full"></i></div>` : '';
 }
 
 function settingsHtml() {
   if (!settingsOpen) return '';
   const swatches = Object.entries(ACCENTS).map(([name, [a1]]) =>
-    `<button class="swatch ${state.accent === name ? 'sel' : ''}" data-accent="${name}" style="background:${a1}" title="${name}"></button>`).join('');
+    `<button class="swatch sw-${name} ${state.accent === name ? 'sel' : ''}" data-accent="${name}" title="${name}"></button>`).join('');
   return `<div class="settings">
     <div class="setrow"><span>${t('compactMode')}</span>
       <button class="toggle ${state.compact ? 'on' : ''}" id="compactToggle"><i></i></button></div>
@@ -237,7 +237,7 @@ function compactHtml() {
     </span>
     <span class="compactclock">
       <span id="farmClock">${elapsedClock() ?? ''}</span>
-      <span class="progress"><i id="farmProgress" style="width:${progress ? Math.round(progress.fraction * 100) : 0}%"></i></span>
+      <span class="progress"><i id="farmProgress" data-pct="${progress ? Math.round(progress.fraction * 100) : 0}"></i></span>
     </span>
     <button class="glassbtn ${running ? 'danger' : 'go'}" id="toggle">${running ? t('stop') : t('farm')}</button>
     <button class="winbtn" id="expandBtn" title="${t('expand')}">⤢</button>
@@ -255,6 +255,8 @@ function render() {
     document.getElementById('toggle')?.addEventListener('click', toggleFarm);
     document.getElementById('expandBtn')?.addEventListener('click', () => window.farmer.setCompact(false));
     document.getElementById('winClose')?.addEventListener('click', () => window.farmer.close?.());
+    const cbar = document.getElementById('farmProgress');
+    if (cbar) cbar.style.width = `${cbar.dataset.pct ?? 0}%`;
     requestAnimationFrame(() => {
       window.farmer.resize?.(Math.ceil(app.getBoundingClientRect().height) + 52, 560);
     });
@@ -376,6 +378,8 @@ function render() {
     window.farmer.checkUpdate());
   document.getElementById('logout')?.addEventListener('click', () =>
     confirmRemove(state.selectedId));
+  const bar = document.getElementById('farmProgress');
+  if (bar) bar.style.width = `${bar.dataset.pct ?? 0}%`;
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
   requestAnimationFrame(() => {
@@ -460,6 +464,8 @@ window.farmer.onLog((line) => {
   logLines.push(line);
   if (logLines.length > 300) logLines.shift();
   if (!logOpen) return;
+  const bar = document.getElementById('farmProgress');
+  if (bar) bar.style.width = `${bar.dataset.pct ?? 0}%`;
   const logEl = document.getElementById('log');
   if (logEl) {
     logEl.textContent = logLines.join('\n');

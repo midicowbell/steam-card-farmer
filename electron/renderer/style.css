@@ -177,3 +177,8 @@ kbd{font:600 10px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,2
 .compactclock{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font-family:ui-monospace,monospace;font-size:15px;font-weight:600}
 .compactclock .progress{width:90px;margin:0}
 .winbtn{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:rgba(255,255,255,.8);cursor:pointer}
+
+.swatch.sw-red{background:#ff7878}.swatch.sw-violet{background:#a78bfa}
+.swatch.sw-blue{background:#60a5fa}.swatch.sw-green{background:#4ade80}
+.swatch.sw-amber{background:#fbbf24}
+.progress i.full{width:100%}
