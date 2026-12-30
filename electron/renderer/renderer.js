@@ -250,6 +250,7 @@ function render() {
   document.documentElement.style.setProperty('--a1', a1);
   document.documentElement.style.setProperty('--a2', a2);
   document.documentElement.style.setProperty('--aglow', aglow);
+  document.body.classList.toggle('compact', state.compact);
   if (state.compact) {
     app.innerHTML = compactHtml();
     document.getElementById('toggle')?.addEventListener('click', toggleFarm);

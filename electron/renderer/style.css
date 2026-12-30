@@ -182,3 +182,4 @@ kbd{font:600 10px Inter,-apple-system,'Segoe UI',sans-serif;color:rgba(245,245,2
 .swatch.sw-blue{background:#60a5fa}.swatch.sw-green{background:#4ade80}
 .swatch.sw-amber{background:#fbbf24}
 .progress i.full{width:100%}
+body.compact{padding:12px}
