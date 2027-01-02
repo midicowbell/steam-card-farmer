@@ -38,6 +38,9 @@ and mature, but it is a config-file tool. This one is the opposite bet:
   click, never interrupting farming silently.
 - **Compact mode & accent colors** — a one-line glass bar that floats
   above your windows, five accent colors, settings in the window.
+- **Refund guard** — games with under 2 hours of playtime are skipped
+  by default, so farming does not burn your Steam refund eligibility.
+  Toggle in settings.
 - **English / Russian** UI, picked from your system language, switchable
   in the footer.
 - **Light in the background**: closing the window destroys it completely,
@@ -83,6 +86,10 @@ window instead of pretending.
   the queue is done.
 - If you launch a game on the same account yourself, farming pauses
   and resumes when you quit — your game is never kicked.
+- "Don't farm" button on each queue row adds the game to a blacklist,
+  managed in settings; it applies to all accounts right away.
+- Games skipped by the refund guard are listed separately in the
+  window, so you can see what is being held back and why.
 
 ## Alternative: Docker / CLI
 
@@ -107,6 +114,7 @@ npm run logout                  delete the saved token (QR sign-in again)
 node src/index.js --appid 570   farm one specific game
 node src/index.js --interval 10 check for drops every 10 minutes
 FARM_BLACKLIST=570,730          AppIDs to skip
+FARM_REFUND_GUARD=0             farm games with under 2h playtime too
 ```
 
 ## How it works
@@ -144,6 +152,10 @@ GitHub Actions builds and uploads them to Releases.
   hours in a game) farm in plain order for now, without ASF-style
   batch playtime bumping.
 - Limited accounts and Family Sharing do not drop cards.
+- The refund guard only sees playtime, not the purchase date (the
+  badges page does not show it). An old game with under 2 hours is
+  skipped too, until it passes 2 hours or you turn the guard off in
+  settings.
 
 ## Disclaimer
 
