@@ -170,3 +170,40 @@ test('fetchBadgeQueue preserves p across query-less redirects and does not loop'
     [570, 440],
   );
 });
+
+test('refund guard: under 2 hours skipped, 2+ and unknown playtime farm', async () => {
+  const { partitionQueue, isRefundable } = await import('../src/badges.js');
+  const games = [
+    { appid: 1, name: 'Fresh', dropsRemaining: 3, playtimeHours: 0.4 },
+    { appid: 2, name: 'Almost', dropsRemaining: 2, playtimeHours: 1.99 },
+    { appid: 3, name: 'Exactly two', dropsRemaining: 2, playtimeHours: 2 },
+    { appid: 4, name: 'Old', dropsRemaining: 1, playtimeHours: 40 },
+    { appid: 5, name: 'Unknown hours', dropsRemaining: 1, playtimeHours: null },
+    { appid: 6, name: 'No cards', dropsRemaining: 0, playtimeHours: 0.1 },
+  ];
+  assert.equal(isRefundable(games[0]), true);
+  assert.equal(isRefundable(games[2]), false);
+  assert.equal(isRefundable(games[4]), false);
+
+  const guarded = partitionQueue(games);
+  assert.deepEqual(guarded.queue.map((g) => g.appid), [3, 4, 5]);
+  assert.deepEqual(guarded.refundSkipped.map((g) => g.appid), [1, 2]);
+  assert.deepEqual(guarded.blacklisted, []);
+
+  const unguarded = partitionQueue(games, { refundGuard: false });
+  assert.deepEqual(unguarded.queue.map((g) => g.appid), [1, 2, 3, 4, 5]);
+  assert.deepEqual(unguarded.refundSkipped, []);
+});
+
+test('blacklist wins over refund guard in partitionQueue', async () => {
+  const { partitionQueue } = await import('../src/badges.js');
+  const games = [
+    { appid: 1, name: 'Fresh and banned', dropsRemaining: 3, playtimeHours: 0.4 },
+    { appid: 2, name: 'Old and banned', dropsRemaining: 1, playtimeHours: 40 },
+    { appid: 3, name: 'Fine', dropsRemaining: 1, playtimeHours: 40 },
+  ];
+  const parts = partitionQueue(games, { blacklist: new Set([1, 2]) });
+  assert.deepEqual(parts.queue.map((g) => g.appid), [3]);
+  assert.deepEqual(parts.blacklisted.map((g) => g.appid), [1, 2]);
+  assert.deepEqual(parts.refundSkipped, []);
+});

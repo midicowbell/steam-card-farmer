@@ -91,6 +91,7 @@ const STATUS_LINE = {
   connecting: 'statusConnecting',
   qr: 'statusQr',
   done: 'statusDone',
+  refund: 'statusRefund',
   error: 'statusError',
   stopped: 'statusStopped',
   idle: 'statusStopped',
@@ -101,6 +102,7 @@ const DOT_CLASS = {
   connecting: 'warn',
   qr: 'warn',
   done: '',
+  refund: 'warn',
   error: 'warn',
   stopped: 'off',
   idle: 'off',
@@ -127,10 +129,33 @@ function queueHtml(games) {
       <span class="name">${esc(game.name)}</span>
       <span class="meta">AppID ${game.appid}</span>
       <span class="type">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</span>
+      <button class="skipbtn" data-blacklist="${game.appid}" data-name="${esc(game.name)}" title="${t('dontFarmTitle')}">${t('dontFarm')}</button>
     </div>`).join('') +
     (rest > 0
       ? `<div class="row more"><span class="meta">${t('andMoreGames', { n: rest, word: gamesWord(rest) })}</span></div>`
       : '');
+}
+
+// Games held back by the refund guard: visible, dimmed, with the reason
+// as plain text (no pill), so the user sees cards are not lost.
+function refundSkippedHtml() {
+  const games = state.refundSkipped ?? [];
+  if (!games.length) return '';
+  return `<div class="sec">${t('refundSkippedSection')}</div>` + games.slice(0, QUEUE_LIMIT).map((game) => `
+    <div class="row skipped">
+      <span class="icon"><img src="${cover(game.appid)}" alt="" width="72" height="34" loading="lazy" decoding="async"></span>
+      <span class="grow">
+        <span class="name">${esc(game.name)}</span>
+        <span class="sub">${t('refundSkippedNote')}${game.playtimeHours != null ? ` · ${t('playtimeHours', { hours: game.playtimeHours })}` : ''}</span>
+      </span>
+      <span class="type">${game.dropsRemaining} ${cardsWord(game.dropsRemaining)}</span>
+    </div>`).join('');
+}
+
+function blacklistNoteHtml() {
+  const n = (state.blacklisted ?? []).length;
+  if (!n) return '';
+  return `<div class="row more"><span class="meta">${t('blacklistNote', { n, word: gamesWord(n) })}</span></div>`;
 }
 
 function currentHtml(current, paused) {
@@ -206,7 +231,7 @@ function progressLineHtml() {
     const pct = Math.round(dropProgress().fraction * 1000) / 10;
     return `<div class="progress"><i id="farmProgress" data-pct="${pct}"></i></div>`;
   }
-  const cls = { paused: 'warn', connecting: 'warn', qr: 'warn', error: 'err', done: 'done' }[state.status];
+  const cls = { paused: 'warn', connecting: 'warn', qr: 'warn', refund: 'warn', error: 'err', done: 'done' }[state.status];
   return cls ? `<div class="progress ${cls}"><i class="full"></i></div>` : '';
 }
 
@@ -214,7 +239,16 @@ function settingsHtml() {
   if (!settingsOpen) return '';
   const swatches = Object.entries(ACCENTS).map(([name, [a1]]) =>
     `<button class="swatch sw-${name} ${state.accent === name ? 'sel' : ''}" data-accent="${name}" title="${name}"></button>`).join('');
+  const blacklisted = state.blacklist ?? [];
+  const blacklistRows = blacklisted.length
+    ? blacklisted.map((game) => `
+      <div class="setrow blrow"><span class="blname">${esc(game.name)} <span class="meta">AppID ${game.appid}</span></span>
+        <button class="accx" data-unblacklist="${game.appid}" title="${t('removeFromBlacklist')}" aria-label="${t('removeFromBlacklist')}">×</button></div>`).join('')
+    : `<div class="setrow"><span class="sub">${t('blacklistEmpty')}</span></div>`;
   return `<div class="settings">
+    <div class="setrow"><span class="grow"><span>${t('refundGuard')}</span>
+      <span class="sub">${t('refundGuardHint')}</span></span>
+      <button class="toggle ${state.refundGuard ? 'on' : ''}" id="refundGuardToggle"><i></i></button></div>
     <div class="setrow"><span>${t('compactMode')}</span>
       <button class="toggle ${state.compact ? 'on' : ''}" id="compactToggle"><i></i></button></div>
     <div class="setrow"><span>${t('accentColor')}</span><span class="swatches">${swatches}</span></div>
@@ -222,6 +256,8 @@ function settingsHtml() {
       <button class="toggle ${state.autostart ? 'on' : ''}" id="autostartToggle"><i></i></button></div>
     <div class="setrow"><span>${t('languageTitle')}</span>
       <button class="action" id="langBtn">${state.lang === 'ru' ? 'RU' : 'EN'}<kbd>${state.lang === 'ru' ? 'EN' : 'RU'}</kbd></button></div>
+    <div class="sec blsec">${t('blacklistSection')}</div>
+    ${blacklistRows}
   </div>`;
 }
 function compactHtml() {
@@ -298,19 +334,30 @@ function render() {
   } else if (current && (state.status === 'farming' || state.status === 'paused')) {
     body = `${metricsHtml()}
       ${currentHtml(current, state.status === 'paused')}
-      ${rest.length ? `<div class="sec">${t('nextInQueue')}</div>` + queueHtml(rest) : ''}`;
+      ${rest.length ? `<div class="sec">${t('nextInQueue')}</div>` + queueHtml(rest) : ''}
+      ${refundSkippedHtml()}${blacklistNoteHtml()}`;
+  } else if (state.status === 'refund') {
+    body = `
+      <div class="sec">${t('queue')}</div>
+      <div class="row selected"><span class="grow">
+        <span class="name">${t('allRefundableTitle')}</span>
+        <span class="sub">${t('allRefundableHint')}</span>
+      </span><button class="glassbtn go" id="toggle">${t('checkAgain')}</button></div>
+      ${refundSkippedHtml()}${blacklistNoteHtml()}`;
   } else if (state.status === 'done') {
     body = `${metricsHtml()}
       <div class="sec">${t('queue')}</div>
       <div class="row selected"><span class="grow">
         <span class="name">${t('allCardsDone')}</span>
         <span class="sub">${t('queueEmptyHint')}</span>
-      </span><button class="glassbtn go" id="toggle">${t('checkAgain')}</button></div>`;
+      </span><button class="glassbtn go" id="toggle">${t('checkAgain')}</button></div>
+      ${refundSkippedHtml()}${blacklistNoteHtml()}`;
   } else if (state.status === 'connecting') {
     body = `${metricsHtml()}
       <div class="empty"><div class="spinner"></div><b>${t('connectingTitle')}</b>
       <span>${t('connectingHint')}</span></div>
-      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}`;
+      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}
+      ${refundSkippedHtml()}${blacklistNoteHtml()}`;
   } else {
     body = `${metricsHtml()}
       <div class="sec">${state.status === 'error' ? t('errorTitle') : t('stoppedTitle')}</div>
@@ -318,7 +365,8 @@ function render() {
         <span class="name">${state.status === 'error' ? t('somethingWrong') : t('readyToContinue')}</span>
         <span class="sub">${esc(state.error ?? t('resumeHint'))}</span>
       </span><button class="glassbtn go" id="toggle">${t('farm')}</button></div>
-      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}`;
+      ${state.queue.length ? `<div class="sec">${t('queue')}</div>` + queueHtml(state.queue) : ''}
+      ${refundSkippedHtml()}${blacklistNoteHtml()}`;
   }
 
   app.innerHTML = `
@@ -363,6 +411,13 @@ function render() {
     window.farmer.setAutostart(!state.autostart));
   document.querySelectorAll('[data-accent]').forEach((el) =>
     el.addEventListener('click', () => window.farmer.setAccent(el.dataset.accent)));
+  document.getElementById('refundGuardToggle')?.addEventListener('click', () =>
+    window.farmer.setRefundGuard(!state.refundGuard));
+  document.querySelectorAll('[data-blacklist]').forEach((el) =>
+    el.addEventListener('click', () =>
+      window.farmer.blacklistAdd({ appid: Number(el.dataset.blacklist), name: el.dataset.name })));
+  document.querySelectorAll('[data-unblacklist]').forEach((el) =>
+    el.addEventListener('click', () => window.farmer.blacklistRemove(Number(el.dataset.unblacklist))));
   document.getElementById('winMin').addEventListener('click', () => window.farmer.minimize?.());
   document.getElementById('winClose').addEventListener('click', () => window.farmer.close?.());
   document.querySelectorAll('[data-acc]').forEach((el) =>
@@ -429,6 +484,8 @@ function normalize(next) {
     autostart: next.autostart,
     accent: next.accent ?? 'red',
     compact: next.compact === true,
+    refundGuard: next.refundGuard !== false,
+    blacklist: next.blacklist ?? [],
     version: next.version,
   };
 }

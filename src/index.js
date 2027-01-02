@@ -12,6 +12,8 @@ const checkIntervalMs =
   intervalArg >= 0 ? Math.max(1, Number(args[intervalArg + 1]) || 5) * 60_000 : 5 * 60_000;
 const appidArg = args.indexOf('--appid');
 const forcedAppid = appidArg >= 0 ? Number(args[appidArg + 1]) : null;
+// Refund guard is on unless explicitly disabled: FARM_REFUND_GUARD=0
+const refundGuard = process.env.FARM_REFUND_GUARD !== '0';
 const blacklist = new Set(
   (process.env.FARM_BLACKLIST ?? '')
     .split(',')
@@ -37,6 +39,8 @@ if (args.includes('--help')) {
 
 Переменные окружения:
   FARM_BLACKLIST=570,730     AppID игр, которые пропускать
+  FARM_REFUND_GUARD=0        отключить защиту возврата (по умолчанию игры
+                             с наигранным временем меньше 2 часов пропускаются)
 
 Остановка: Ctrl+C. Папку data/ никому не отправляй — там токен сессии Steam.`
   : `Steam Card Farmer — Steam trading card farming
@@ -51,6 +55,8 @@ Usage:
 
 Environment:
   FARM_BLACKLIST=570,730     AppIDs to skip
+  FARM_REFUND_GUARD=0        disable the refund guard (by default games with
+                             under 2 hours of playtime are skipped)
 
 Stop with Ctrl+C. Never share the data/ folder — it holds your Steam session token.`);
   process.exit(0);
@@ -62,7 +68,7 @@ if (args.includes('--logout')) {
   process.exit(0);
 }
 
-const farmer = new SteamCardFarmer({ checkIntervalMs, blacklist, forcedAppid, lang });
+const farmer = new SteamCardFarmer({ checkIntervalMs, blacklist, refundGuard, forcedAppid, lang });
 farmer.on('log', log);
 
 let stopping = false;

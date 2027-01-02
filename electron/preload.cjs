@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('farmer', {
   setLanguage: (lang) => ipcRenderer.invoke('farmer:set-language', lang),
   setAccent: (accent) => ipcRenderer.invoke('farmer:set-accent', accent),
   setCompact: (enabled) => ipcRenderer.invoke('farmer:set-compact', enabled),
+  setRefundGuard: (enabled) => ipcRenderer.invoke('farmer:set-refund-guard', enabled),
+  blacklistAdd: (game) => ipcRenderer.invoke('farmer:blacklist-add', game),
+  blacklistRemove: (appid) => ipcRenderer.invoke('farmer:blacklist-remove', appid),
   onState: (callback) => ipcRenderer.on('farmer:state', (_event, state) => callback(state)),
   onLog: (callback) => ipcRenderer.on('farmer:log', (_event, line) => callback(line)),
 });

@@ -144,3 +144,87 @@ test('core: logout deletes the token', async () => {
   assert.equal(store.data, null);
   assert.equal(farmer.status, 'idle');
 });
+
+test('core: refund guard skips fresh games, farms the rest', async () => {
+  const fresh = { appid: 1, name: 'Fresh', dropsRemaining: 3, playtimeHours: 0.5 };
+  const old = { appid: 2, name: 'Old', dropsRemaining: 1, playtimeHours: 30 };
+  const queues = [[fresh, old], [fresh]];
+  let calls = 0;
+  const client = new FakeClient();
+  const farmer = new SteamCardFarmer({
+    sessionStore: memoryStore({ refreshToken: 'tok', accountName: 'tester' }),
+    checkIntervalMs: 5,
+    createClient: () => client,
+    fetchQueueFn: async () => queues[Math.min(calls++, queues.length - 1)],
+  });
+  const logs = [];
+  farmer.on('log', (m) => logs.push(m));
+  await farmer.start();
+  assert.deepEqual(client.played.filter((a) => a !== undefined), [2, []]);
+  assert.equal(farmer.status, 'refund');
+  assert.deepEqual(farmer.refundSkipped.map((g) => g.appid), [1]);
+  assert.ok(logs.some((m) => m.includes('Fresh') && m.includes('вернуть')));
+});
+
+test('core: all games refundable — nothing farmed, clear status, no queueDone', async () => {
+  const client = new FakeClient();
+  const farmer = new SteamCardFarmer({
+    sessionStore: memoryStore({ refreshToken: 'tok', accountName: 'tester' }),
+    checkIntervalMs: 5,
+    createClient: () => client,
+    fetchQueueFn: async () => [
+      { appid: 1, name: 'Fresh', dropsRemaining: 3, playtimeHours: 1 },
+    ],
+  });
+  let done = false;
+  farmer.on('queueDone', () => { done = true; });
+  await farmer.start();
+  assert.equal(farmer.status, 'refund');
+  assert.equal(done, false);
+  assert.deepEqual(client.played.filter((a) => a !== undefined), [[]]);
+});
+
+test('core: refund guard off farms fresh games; blacklist filters queue', async () => {
+  const games = [
+    { appid: 1, name: 'Fresh', dropsRemaining: 1, playtimeHours: 0.5 },
+    { appid: 2, name: 'Banned', dropsRemaining: 1, playtimeHours: 30 },
+  ];
+  const queues = [games, [games[1]], []];
+  let calls = 0;
+  const client = new FakeClient();
+  const farmer = new SteamCardFarmer({
+    sessionStore: memoryStore({ refreshToken: 'tok', accountName: 'tester' }),
+    checkIntervalMs: 5,
+    refundGuard: false,
+    blacklist: new Set([2]),
+    createClient: () => client,
+    fetchQueueFn: async () => queues[Math.min(calls++, queues.length - 1)],
+  });
+  await farmer.start();
+  assert.deepEqual(client.played.filter((a) => a !== undefined), [1, []]);
+  assert.equal(farmer.status, 'done');
+  assert.deepEqual(farmer.blacklisted.map((g) => g.appid), [2]);
+});
+
+test('core: blacklisting the current game moves to the next, no fake drop', async () => {
+  const games = [game(1, 2), game(2, 1)];
+  const client = new FakeClient();
+  const farmer = new SteamCardFarmer({
+    sessionStore: memoryStore({ refreshToken: 'tok', accountName: 'tester' }),
+    checkIntervalMs: 60_000,
+    createClient: () => client,
+    fetchQueueFn: async () => games,
+  });
+  const drops = [];
+  farmer.on('cardDropped', ({ game: g }) => drops.push(g.appid));
+  const running = farmer.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(farmer.currentGame.appid, 1);
+  farmer.setBlacklist([1]); // wakes the loop, reloads, advances
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(farmer.currentGame.appid, 2);
+  assert.deepEqual(drops, []);
+  assert.deepEqual(farmer.blacklisted.map((g) => g.appid), [1]);
+  farmer.stop();
+  await running;
+});

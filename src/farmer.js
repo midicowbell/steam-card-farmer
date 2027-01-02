@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import SteamUser from 'steam-user';
 import { qrLogin } from './auth.js';
-import { fetchBadgeQueue } from './badges.js';
+import { fetchBadgeQueue, partitionQueue } from './badges.js';
 import * as defaultSessionStore from './session-store.js';
 import { normalizeLang, t } from './i18n.js';
 
@@ -24,6 +24,7 @@ export class SteamCardFarmer extends EventEmitter {
     sessionStore = defaultSessionStore,
     checkIntervalMs = 5 * 60_000,
     blacklist = new Set(),
+    refundGuard = true,
     forcedAppid = null,
     createClient = () => new SteamUser({ renewRefreshTokens: true }),
     qrLoginFn = qrLogin,
@@ -34,7 +35,8 @@ export class SteamCardFarmer extends EventEmitter {
     super();
     this.sessionStore = sessionStore;
     this.checkIntervalMs = checkIntervalMs;
-    this.blacklist = blacklist;
+    this.blacklist = new Set(blacklist);
+    this.refundGuard = refundGuard !== false;
     this.forcedAppid = forcedAppid;
     this.createClient = createClient;
     this.qrLoginFn = qrLoginFn;
@@ -42,9 +44,13 @@ export class SteamCardFarmer extends EventEmitter {
     this.qrHooks = qrHooks;
     this.lang = normalizeLang(lang);
 
-    this.status = 'idle'; // idle|qr|connecting|farming|paused|stopped|done|error
+    this.status = 'idle'; // idle|qr|connecting|farming|paused|stopped|done|refund|error
     this.accountName = null;
     this.queue = [];
+    this.refundSkipped = []; // games held back by the refund guard
+    this.blacklisted = []; // games held back by the blacklist
+    this._lastGames = []; // last badge games with drops, before skipping
+    this._skippedSignature = '';
     this.currentGame = null;
     this.currentGameSince = null; // when farming of the current game started (ms)
     this.lastDropAt = null; // last drop in the current game (ms)
@@ -69,6 +75,9 @@ export class SteamCardFarmer extends EventEmitter {
       status: this.status,
       accountName: this.accountName,
       queue: this.queue,
+      refundSkipped: this.refundSkipped,
+      blacklisted: this.blacklisted,
+      refundGuard: this.refundGuard,
       currentGame: this.currentGame,
       currentGameSince: this.currentGameSince,
       lastDropAt: this.lastDropAt,
@@ -94,6 +103,56 @@ export class SteamCardFarmer extends EventEmitter {
   /** Switch the language of future log lines (UI language toggle). */
   setLanguage(lang) {
     this.lang = normalizeLang(lang);
+  }
+
+  /**
+   * Live settings from the window: refund guard on/off, blacklist.
+   * Re-partitions the last known games at once (so the UI updates
+   * without a badge refetch) and wakes a farming loop, which reloads
+   * the queue and moves off a game that just became skipped.
+   */
+  setRefundGuard(enabled) {
+    this.refundGuard = Boolean(enabled);
+    this.#applyPartition();
+    this.wakeUp?.();
+  }
+
+  setBlacklist(appids) {
+    this.blacklist = new Set(appids);
+    this.#applyPartition();
+    this.wakeUp?.();
+  }
+
+  #applyPartition() {
+    const { queue, refundSkipped, blacklisted } = partitionQueue(this._lastGames, {
+      blacklist: this.blacklist,
+      refundGuard: this.refundGuard,
+    });
+    this.queue = queue;
+    this.refundSkipped = refundSkipped;
+    this.blacklisted = blacklisted;
+    this.#logSkipped();
+    this.#emitState();
+    return queue;
+  }
+
+  // Log skipped games only when the set changes — the queue reloads
+  // every few minutes and must not spam the same lines.
+  #logSkipped() {
+    const signature = [
+      ...this.refundSkipped.map((g) => `r${g.appid}`),
+      ...this.blacklisted.map((g) => `b${g.appid}`),
+    ].join(',');
+    if (signature === this._skippedSignature) return;
+    this._skippedSignature = signature;
+    for (const game of this.refundSkipped) {
+      this.log(this.#t('refundSkippedLog', {
+        game: game.name, appid: game.appid, hours: game.playtimeHours,
+      }));
+    }
+    for (const game of this.blacklisted) {
+      this.log(this.#t('blacklistedLog', { game: game.name, appid: game.appid }));
+    }
   }
 
   #t(key, params) {
@@ -279,12 +338,22 @@ export class SteamCardFarmer extends EventEmitter {
         lang: this.lang,
       });
     }
-    return queue.filter((game) => !this.blacklist.has(game.appid));
+    // fetchQueueFn returns every game with drops; skipping is ours.
+    // An explicit --appid is the user's own choice and bypasses both
+    // the blacklist and the refund guard.
+    this._lastGames = queue;
+    if (this.forcedAppid) {
+      this.refundSkipped = [];
+      this.blacklisted = [];
+      this._skippedSignature = '';
+      return queue;
+    }
+    return this.#applyPartition();
   }
 
   #printQueue(queue) {
     if (queue.length === 0) {
-      this.log(this.#t('queueEmpty'));
+      this.log(this.#t(this.refundSkipped.length ? 'queueOnlyRefundable' : 'queueEmpty'));
       return;
     }
     const total = queue.reduce((sum, game) => sum + game.dropsRemaining, 0);
@@ -324,6 +393,13 @@ export class SteamCardFarmer extends EventEmitter {
       if (!this.currentGame) {
         this.currentGameSince = null;
         this.lastDropAt = null;
+        if (this.refundSkipped.length) {
+          // Nothing farmable, but cards remain behind the refund guard:
+          // not "done", and no queueDone notification.
+          this.log(this.#t('onlyRefundableLog', { games: this.refundSkipped.length }));
+          this.#setStatus('refund');
+          return;
+        }
         this.log(this.#t('allDoneLog'));
         this.#setStatus('done');
         this.emit('queueDone');
@@ -371,8 +447,23 @@ export class SteamCardFarmer extends EventEmitter {
       }
 
       const updated = nextQueue.find((game) => game.appid === this.currentGame.appid);
+      const nowSkipped = !updated && (
+        this.refundSkipped.some((g) => g.appid === this.currentGame.appid) ||
+        this.blacklisted.some((g) => g.appid === this.currentGame.appid)
+      );
       const before = this.currentGame.dropsRemaining;
       const after = updated?.dropsRemaining ?? 0;
+      if (nowSkipped) {
+        this.log(this.#t('currentNowSkipped', { game: this.currentGame.name }));
+        queue = nextQueue;
+        this.queue = queue;
+        this.currentGame = null;
+        this.currentGameSince = null;
+        this.lastDropAt = null;
+        this._timedAppid = null;
+        this.#emitState();
+        continue;
+      }
       if (before != null && after < before) {
         this.lastDropAt = Date.now();
         this.log(this.#t('cardDroppedLog', { game: this.currentGame.name, remaining: after }));
@@ -407,7 +498,7 @@ export class SteamCardFarmer extends EventEmitter {
         throw err;
       } finally {
         this.running = null;
-        if (this.status !== 'done' && this.status !== 'error') {
+        if (!['done', 'error', 'refund'].includes(this.status)) {
           this.#setStatus(this.stopping ? 'stopped' : 'idle');
         }
         this.#disconnect();
@@ -447,6 +538,10 @@ export class SteamCardFarmer extends EventEmitter {
     this.sessionData = null;
     this.accountName = null;
     this.queue = [];
+    this.refundSkipped = [];
+    this.blacklisted = [];
+    this._lastGames = [];
+    this._skippedSignature = '';
     this.currentGame = null;
     this.currentGameSince = null;
     this.lastDropAt = null;

@@ -70,11 +70,44 @@ export function dedupeGames(games) {
   return [...byAppid.values()];
 }
 
-/** Farm queue: only games that still drop cards. */
-export function buildQueue(games, blacklist = new Set()) {
-  return dedupeGames(games).filter(
-    (game) => game.dropsRemaining > 0 && !blacklist.has(game.appid),
-  );
+/**
+ * Steam refunds a game with under 2 hours of playtime bought within
+ * 14 days. The badges page shows playtime but not the purchase date,
+ * so under-2-hours is the guard signal (same approach as ASF): farming
+ * such a game could burn the owner's refund right. Unknown playtime
+ * (null) is not treated as refundable — the page normally shows hours,
+ * and blocking the whole queue on a parse miss would be worse.
+ */
+export const REFUND_PLAYTIME_LIMIT_HOURS = 2;
+
+export function isRefundable(game) {
+  return game.playtimeHours != null && game.playtimeHours < REFUND_PLAYTIME_LIMIT_HOURS;
+}
+
+/**
+ * Split badge games into the farm queue and the skipped ones.
+ * Blacklist wins over the refund guard: a blacklisted game is
+ * reported as blacklisted even if it is also refundable.
+ */
+export function partitionQueue(games, { blacklist = new Set(), refundGuard = true } = {}) {
+  const queue = [];
+  const refundSkipped = [];
+  const blacklisted = [];
+  for (const game of dedupeGames(games)) {
+    if (game.dropsRemaining <= 0) continue;
+    if (blacklist.has(game.appid)) blacklisted.push(game);
+    else if (refundGuard && isRefundable(game)) refundSkipped.push(game);
+    else queue.push(game);
+  }
+  return { queue, refundSkipped, blacklisted };
+}
+
+/** Farm queue: only games that still drop cards and are not skipped. */
+export function buildQueue(games, blacklistOrOptions = new Set()) {
+  const options = blacklistOrOptions instanceof Set
+    ? { blacklist: blacklistOrOptions, refundGuard: false }
+    : blacklistOrOptions;
+  return partitionQueue(games, options).queue;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

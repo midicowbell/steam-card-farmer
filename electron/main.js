@@ -34,10 +34,21 @@ let lang = savedSettings.lang === 'ru' || savedSettings.lang === 'en' ? savedSet
 const ACCENTS = ['red', 'violet', 'blue', 'green', 'amber'];
 let accent = ACCENTS.includes(savedSettings.accent) ? savedSettings.accent : 'red';
 let compact = savedSettings.compact === true;
+// Refund guard defaults ON: only an explicit false turns it off.
+let refundGuard = savedSettings.refundGuard !== false;
+// Global blacklist: [{appid, name}] — name kept so settings can list
+// games even when no account queue currently contains them.
+let blacklist = Array.isArray(savedSettings.blacklist)
+  ? savedSettings.blacklist
+      .filter((g) => Number.isInteger(g?.appid) && g.appid > 0)
+      .map((g) => ({ appid: g.appid, name: String(g.name ?? `App ${g.appid}`) }))
+  : [];
 function saveSettings() {
-  try { writeFileSync(settingsFile, JSON.stringify({ lang, accent, compact }), 'utf8'); }
-  catch { /* settings are best-effort */ }
+  try {
+    writeFileSync(settingsFile, JSON.stringify({ lang, accent, compact, refundGuard, blacklist }), 'utf8');
+  } catch { /* settings are best-effort */ }
 }
+const blacklistAppids = () => blacklist.map((g) => g.appid);
 const L = (key, params) => t(lang ?? 'en', key, params);
 
 let window = null;
@@ -100,6 +111,8 @@ function uiState() {
     autostart: app.getLoginItemSettings().openAtLogin,
     accent,
     compact,
+    refundGuard,
+    blacklist,
     version: app.getVersion(),
   };
 }
@@ -137,6 +150,8 @@ function createEntry(account = null) {
     ),
     qrHooks: { terminal: false },
     lang: lang ?? 'en',
+    refundGuard,
+    blacklist: new Set(blacklistAppids()),
   });
   entry.farmer = farmer;
   if (account?.accountName) farmer.accountName = account.accountName;
@@ -360,6 +375,7 @@ const TRAY_STATUS_KEYS = {
   qr: 'trayStatusQr',
   done: 'trayStatusDone',
   error: 'trayStatusError',
+  refund: 'trayStatusRefund',
   stopped: 'trayStatusStopped',
   idle: 'trayStatusStopped',
 };
@@ -420,7 +436,7 @@ function createTray() {
 
 ipcMain.handle('farmer:resize', (_event, height, width) => {
   if (!window || window.isMaximized() || !Number.isFinite(height)) return;
-  const targetH = Math.max(120, Math.min(940, Math.round(height)));
+  const targetH = Math.max(120, Math.min(1150, Math.round(height)));
   const [currentW, currentH] = window.getContentSize();
   const targetW = Number.isFinite(width) ? Math.round(width) : currentW;
   if (Math.abs(currentH - targetH) > 2 || Math.abs(currentW - targetW) > 2) {
@@ -493,6 +509,38 @@ ipcMain.handle('farmer:set-compact', (_event, enabled) => {
   compact = Boolean(enabled);
   saveSettings();
   window?.setAlwaysOnTop(compact);
+  pushState();
+  return uiState();
+});
+ipcMain.handle('farmer:set-refund-guard', (_event, enabled) => {
+  refundGuard = Boolean(enabled);
+  saveSettings();
+  for (const entry of entries.values()) {
+    entry.farmer.setRefundGuard(refundGuard);
+    // An account parked on "only refundable games" can farm again now.
+    if (!refundGuard && entry.farmer.status === 'refund') startEntry(entry);
+  }
+  pushState();
+  return uiState();
+});
+ipcMain.handle('farmer:blacklist-add', (_event, game) => {
+  const appid = Number(game?.appid);
+  if (Number.isInteger(appid) && appid > 0 && !blacklist.some((g) => g.appid === appid)) {
+    blacklist = [...blacklist, { appid, name: String(game?.name ?? `App ${appid}`) }];
+    saveSettings();
+    for (const entry of entries.values()) entry.farmer.setBlacklist(blacklistAppids());
+  }
+  pushState();
+  return uiState();
+});
+ipcMain.handle('farmer:blacklist-remove', (_event, appidRaw) => {
+  const appid = Number(appidRaw);
+  blacklist = blacklist.filter((g) => g.appid !== appid);
+  saveSettings();
+  for (const entry of entries.values()) {
+    entry.farmer.setBlacklist(blacklistAppids());
+    if (entry.farmer.status === 'refund' && entry.farmer.queue.length) startEntry(entry);
+  }
   pushState();
   return uiState();
 });
